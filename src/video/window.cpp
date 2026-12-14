@@ -127,6 +127,7 @@ HWND window_create(const wchar_t* title, WindowHook hook) {
     wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
     wc.lpfnWndProc = wndproc;
     wc.hInstance = inst;
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));   // res/app.rc's, in the title bar and the taskbar
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wc.lpszClassName = L"SpeedBustersNative";
     RegisterClassW(&wc);
