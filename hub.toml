@@ -1,0 +1,112 @@
+# How NicoLauncher (https://github.com/snicolast/NicoLauncher-Hub) builds this
+# project, with its own build kit: the compiler (llvm-mingw), CMake, Ninja and
+# Python are downloaded once into the launcher's folder and used only from
+# there. Nothing is installed on the PC and Visual Studio is not needed.
+# build.bat is not affected: it still builds with Visual Studio.
+# Format: https://github.com/snicolast/NicoLauncher-Hub/blob/main/docs/manifest.md
+
+schema = 1
+exe = "SpeedBusters.exe"
+news = "news.txt"
+
+[requires]
+kit = ["llvm-mingw", "cmake", "ninja", "python"]
+python = "3.10"
+cmake = "3.20"
+
+# The player's own GOG edition. The launcher asks for its SpeedBusters.exe on
+# their disk; the game is read from that folder, which is never changed
+[input]
+label = "SpeedBusters.exe"
+done_when = ["game.path"]
+
+# The same file, URL and SHA256 as third_party/deps.txt
+[[fetch]]
+name = "SDL3"
+url = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz"
+sha256 = "9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3"
+to = "third_party/downloads/SDL3-3.4.18.tar.gz"
+
+# The game's art (the HD HUD, the menus' pictures, the pads' and wheels'
+# pictures): a release of Nico SB's folder of Nico HD Packs, copied into the
+# game's folder when it is configured (cmake/hd_pack.cmake). The same file,
+# URL and SHA256 as third_party/deps.txt (tools/pin_pack.py writes both)
+[[fetch]]
+name = "HD pack"
+url = "https://github.com/snicolast/nicohdpacks/releases/download/nicosb-077d4b4/nicosb.zip"
+sha256 = "ed11a495e770426090ebe3fccee6a39a3d6ab27c7cfe22b8ab323fe2c84c3403"
+to = "third_party/downloads/nicosb-077d4b4.zip"
+
+# The disassembler the translator reads the game's code with (capstone, from
+# PyPI): the launcher's Python has no packages, so its wheel is unpacked into
+# build/pylib, where tools/x86recomp.py looks first
+[[fetch]]
+name = "capstone"
+url = "https://files.pythonhosted.org/packages/50/e6/6f06fdb6a9ed32b2f7cd9c036b92d5324112c3ef7080f2c71efc367d40dd/capstone-5.0.9-py3-none-win_amd64.whl"
+sha256 = "732cedbbb56d42e723f14d7af6387f1454194a820b4b96b56d1e53f865ef85d0"
+to = "third_party/downloads/capstone-5.0.9-py3-none-win_amd64.whl"
+
+# Checks that it is the GOG edition and writes game.path, where the game finds it
+[[step]]
+name = "Looking for Speed Busters"
+run = ["{python}", "tools/game.py", "--set", "{input}"]
+skip_if_exists = ["game.path"]
+
+[[step]]
+name = "Getting the translator ready"
+run = ["{python}", "-m", "zipfile", "-e", "third_party/downloads/capstone-5.0.9-py3-none-win_amd64.whl", "build/pylib"]
+skip_if_exists = ["build/pylib/capstone/__init__.py"]
+
+# The game's code as C, from the player's SpeedBusters.exe and its DLLs
+# (docs/phase5_plan.md). Each module's functions are found by the translator
+# itself, from its entry point
+[[step]]
+name = "Translating the game's code"
+run = ["{python}", "tools/x86recomp.py", "build/gen", "all", "--split"]
+
+[[step]]
+name = "Translating the menus"
+run = ["{python}", "tools/x86recomp.py", "build/gen", "all", "--split", "--module", "CPA/DLL/menu.dll"]
+
+[[step]]
+name = "Translating the renderer"
+run = ["{python}", "tools/x86recomp.py", "build/gen", "all", "--split", "--module", "RenderD3D5.dll"]
+
+[[step]]
+name = "Translating the sound"
+run = ["{python}", "tools/x86recomp.py", "build/gen", "all", "--split", "--module", "CPA/DLL/WAVx2BVR.dll"]
+
+[[step]]
+name = "Translating the music"
+run = ["{python}", "tools/x86recomp.py", "build/gen", "all", "--split", "--module", "CPA/DLL/APMP5BVR.dll"]
+
+# A build folder of its own, apart from the one build.bat uses with Visual
+# Studio. The compiler and Python are named: CMake is not left to find others
+[[step]]
+name = "Configuring"
+run = [
+    "{cmake}", "-S", ".", "-B", "build/kit", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+    "-DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang", "-DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++",
+    "-DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres", "-DPython3_EXECUTABLE={python}",
+]
+
+[[step]]
+name = "Compiling"
+run = ["{cmake}", "--build", "build/kit", "--target", "SpeedBusters"]
+
+[[step]]
+name = "Copying the game"
+copy = { from = "build/kit/SpeedBusters.exe", to = "SpeedBusters.exe" }
+
+# After the game is in place: a test that does not build or pass is a
+# warning, and does not take SpeedBusters.exe away. The ones that start the
+# game itself (boot, dialog, menu) are left to build.bat
+[[step]]
+name = "Compiling the tests"
+run = ["{cmake}", "--build", "build/kit"]
+optional = true
+
+[[step]]
+name = "Testing"
+run = ["{ctest}", "--test-dir", "build/kit", "--output-on-failure", "-E", "^(boot|dialog|menu)$"]
+optional = true

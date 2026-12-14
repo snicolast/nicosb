@@ -22,6 +22,8 @@ endif()
 if(WIN32 AND NOT MSVC)
     # llvm-mingw (NicoLauncher's builds): its C++ runtime inside each program
     add_link_options(-static)
+    # Windows 10's API (SetProcessDpiAwarenessContext...), as the Windows SDK gives MSVC
+    add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00)
 endif()
 
 # The libraries in third_party/deps.txt (name, file, URL, SHA256): build.bat
@@ -109,6 +111,8 @@ add_library(spb_video STATIC
 target_include_directories(spb_video PUBLIC src/video PRIVATE ${SHADER_OUT} third_party/vulkan-headers/include)
 # (vk_ui.inc: not in the oracle's)
 target_compile_definitions(spb_video PRIVATE SPB_VK_UI)
+# (named here too: llvm-mingw's linker does not take #pragma comment(lib))
+target_link_libraries(spb_video PUBLIC dwmapi)
 if(MSVC)
     target_compile_definitions(spb_video PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
@@ -205,6 +209,8 @@ if(EXISTS ${GEN_DIR}/recomp_files.cmake)
         target_compile_definitions(spb_guest PRIVATE _CRT_SECURE_NO_WARNINGS)
     else()
         target_compile_options(spb_guest PRIVATE -ffp-contract=off -fno-strict-aliasing -fwrapv)
+        # GuestStop is thrown through the translated C, as /EHc- allows it with MSVC
+        target_compile_options(spb_guest PRIVATE $<$<COMPILE_LANGUAGE:C>:-fexceptions>)
     endif()
     target_link_libraries(spb_guest PUBLIC spb_runtime spb_input spb_video spb_ui spb_audio synchronization version winmm)
     target_link_libraries(SpeedBusters PRIVATE spb_guest)

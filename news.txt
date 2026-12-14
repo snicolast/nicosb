@@ -1,0 +1,12 @@
+# Nico SB: what is new, for the players.
+#
+# NicoLauncher shows this file from GitHub (main branch) and offers the
+# update. Commits that do not add an entry show nothing, so several fixes can
+# go out together: add the entry when they are all in.
+#
+# Format:
+#   [N] title      starts entry N (a number one higher than the last; the
+#                  title is the date, YYYY-MM-DD, in New Zealand time)
+#   - text         a line of the entry (lines starting "- " get a bullet)
+#   # ...          a comment, never shown
+# Newest entry at the top. Keep each one short: about ten lines fit.
