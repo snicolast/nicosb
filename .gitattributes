@@ -1,0 +1,3 @@
+# Windows batch files need CRLF: cmd misreads labels (goto) in LF files, and
+# the GitHub "Download ZIP" keeps the line endings stored here
+*.bat text eol=crlf
