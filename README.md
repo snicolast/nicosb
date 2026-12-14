@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/california_beach.jpg" alt="Racing along the beach road in California, in true widescreen with the HD HUD" width="100%">
+  <img src="docs/img/california_beach.jpg" alt="Racing along the beach road in California under the sun, with the co-driver sign of the next bend, in true widescreen with the HD HUD" width="100%">
 </p>
 
 > [!NOTE]
