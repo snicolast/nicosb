@@ -39,7 +39,7 @@
 
 <table>
   <tr>
-    <td><img src="docs/img/jungle_road.jpg" alt="A nitro boost on a red dirt road through the jungle"></td>
+    <td><img src="docs/img/jungle_road.jpg" alt="Chasing a rival down a red dirt road through the jungle"></td>
     <td><img src="docs/img/stone_tunnel.jpg" alt="Side by side with a rival under the torch-lit stone arches of a tunnel"></td>
   </tr>
 </table>
