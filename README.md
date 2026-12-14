@@ -40,9 +40,6 @@
 
 ## Install
 
-> [!NOTE]
-> Nico SB is not in NicoLauncher yet: it will be there when it is out. Follow it on the launcher's **Roadmap**.
-
 You need Windows 10/11 (64-bit) and a GPU with a Vulkan 1.3 driver (most from 2016 on).
 
 Install it with **[NicoLauncher](https://github.com/snicolast/NicoLauncher-Hub)**, a free app that
