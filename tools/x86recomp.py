@@ -770,7 +770,9 @@ def main():
     if discover:
         entries = sorted({img.entry_point} | set(img.exports))
     elif find:
-        entries = sorted({img.entry_point} | set(EXE_SEEDS))
+        # (its exports too: the game takes 0x4a0450 by its name through GetProcAddress, from
+        # 0x49df0a, and nothing calls it; without it the menu stopped the game, 2026-12-14)
+        entries = sorted({img.entry_point} | set(EXE_SEEDS) | set(img.exports))
     elif args[1:] == ["all"]:            # every function Ghidra found (out/decomp/<module>_functions.txt)
         if os.path.exists(listing):
             entries = [int(line.split()[0], 16) for line in open(listing) if line.strip()]
@@ -799,7 +801,7 @@ def main():
     start = img.entry_point if discover or find else min(entries, default=0)
     code_secs = [(a, n) for a, n, raw, rsize in img.secs if entries and a <= start < a + n]
     text = code_secs[0] if code_secs and args[1:] == ["all"] else None      # only with the whole list
-    if discover:
+    if discover or find:
         entries = [e for e in entries if text[0] <= e < text[0] + text[1]]      # the rest are variables
         listed = set(entries)
     owner, covered, imms, calls, out = {}, set(), set(), set(), {}

@@ -42,8 +42,12 @@ constexpr uint32_t TEB_TOP = 0x7ffde000;
 constexpr int MAX_THREADS = 64;                 // at a time; the game and its DLLs run about 5
 constexpr uint32_t THUNK_BASE = 0xf0000000;
 
-std::recursive_mutex g_memory;                  // the reservations and the heap
-std::map<uint32_t, uint32_t> g_reserved;        // start -> size
+// The guest's memory, and with it these, outlive every other static: the sounds (winapi_dsound.cpp's
+// g_sounds) give theirs back while the program ends, after main, and the order in which statics of
+// different files go is not set. Never destroyed: llvm-mingw's build crashed on the way out locking
+// a mutex already gone (2026-12-14)
+std::recursive_mutex& g_memory = *new std::recursive_mutex;     // the reservations and the heap
+std::map<uint32_t, uint32_t>& g_reserved = *new std::map<uint32_t, uint32_t>;   // start -> size
 
 // ---- translated functions and thunks --------------------------------------
 // By address: a table for each 64 KB that has any
@@ -221,7 +225,7 @@ namespace {
 constexpr uint32_t HEAP_MARK = 0x48454150;      // "PAEH"
 constexpr uint32_t HEAP_CHUNK = 0x00400000, HEAP_BIG = 0x00010000;
 uint32_t g_heap_at, g_heap_left;
-std::map<uint32_t, std::vector<uint32_t>> g_heap_free;
+std::map<uint32_t, std::vector<uint32_t>>& g_heap_free = *new std::map<uint32_t, std::vector<uint32_t>>;   // (never destroyed, as g_memory)
 }  // namespace
 
 uint32_t guest_malloc(uint32_t size, bool zero) {
