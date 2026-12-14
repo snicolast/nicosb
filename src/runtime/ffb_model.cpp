@@ -1,0 +1,282 @@
+// FFB MODE ENHANCED (ffb_model.h), Sega Rally 2 Native's model on Speed Busters' car.
+//
+// The player's car object (winapi_dinput.cpp, players_car; 16.16 words), measured in races
+// recorded by the autopilot (tools/host_run.py) with every frame of the object written out:
+//   +0x0c  the front wheels' angle at full lock, rad (0.349, 20 degrees)
+//   +0x20  the front wheels' angle now, rad (- to the left: -0.349 holding left)
+//   +0x3f0 x3  the position, m (z up). Its change over a physics step matches +0x474 to 1 %,
+//              at 60 steps a second
+//   +0x3fc x3  its axis ahead; +0x408 x3 its axis to the left (its z part: the roll)
+//   +0x474 the speed, m/s (below 0 in reverse)
+// No velocity was found in the object, so the car's movement is its position's change over a
+// step, which is smooth (the slip angle moves less than 0.1 degree a step in a race but at
+// a hit). Every angle below is taken + to the right, as the steering's: the heading is minus
+// the axis ahead's angle (steering left turns that angle up).
+//
+// The steering, as in SR2: the car is seen as a bicycle, its body slip angle beta (where it
+// goes against where it points), its yaw r, the front axle A_FRONT ahead of the centre. The
+// front axle goes in the direction beta + A_FRONT r / v; the front wheels point at the steering's
+// angle, and the difference is the front slip angle, alpha: the tyres' aligning torque turns
+// the wheel to close it, growing up to the tyre's peak (later on loose ground), then falling
+// away to a part that stays, so in a slide the wheel still turns itself into the counter-steer.
+// The bend's weight (the path's lateral g) stiffens that pull. r / v and the lateral g are
+// taken over the distance of a step (r / v = the heading's change over it), so none of it
+// depends on how long a step took.
+//
+// The hits are the game's own (its force block: walls, other cars, landings, with their side),
+// shaped as SR2's: a sharp jolt, a pull away from what hit the car held and let go, a rattle,
+// a judder while scraping along a wall, a thump on landing.
+// SPB_FFB_LOG=1 prints the parts (inputs.cpp prints what the wheel gets).
+#include "ffb_model.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+
+#include "../common/clock.h"
+
+namespace {
+
+constexpr float G = 9.81f;
+constexpr float PI = 3.14159265f;
+constexpr float A_FRONT = 1.3f;   // centre of the car to the front axle, m (SR2's 1.25 for a rally car)
+
+float wrap(float a) {
+    while (a > PI) a -= 2 * PI;
+    while (a < -PI) a += 2 * PI;
+    return a;
+}
+float smooth(float lo, float hi, float x) {
+    float t = std::clamp((x - lo) / (hi - lo), 0.0f, 1.0f);
+    return t * t * (3 - 2 * t);
+}
+float sgn(float x) { return x < 0 ? -1.0f : 1.0f; }
+
+// How rough each kind of ground is to the wheel (gravel 1), as pad_rumble.cpp's textures
+float rough(FfbGround g) {
+    switch (g) {
+    case FfbGround::ROAD: return 0.20f;
+    case FfbGround::WORN_ROAD: return 0.35f;
+    case FfbGround::ROUGH: return 0.55f;
+    case FfbGround::DIRT: return 0.75f;
+    case FfbGround::GRAVEL: return 1.00f;
+    case FfbGround::GRASS: return 0.60f;
+    case FfbGround::SOFT: return 0.50f;
+    case FfbGround::SNOW: return 0.55f;
+    default: return 0.0f;
+    }
+}
+
+const bool g_log = std::getenv("SPB_FFB_LOG") != nullptr;
+
+std::mutex g_lock;
+FfbOut g_out;
+double g_at = -1;
+
+}  // namespace
+
+FfbOut FfbModel::step(const FfbCar& car, const FfbEvents& ev, const FfbTuning& t) {
+    FfbOut out;
+    parts = Parts{};
+    const float heading = -std::atan2(car.ahead_y, car.ahead_x);
+    const double dx = car.x - x_, dy = car.y - y_;
+    const float moved = have_ ? float(std::hypot(dx, dy)) : 0.0f;
+    // (a jump of the position, as when the car is put back on the road, is no step)
+    if (!have_ || moved > 3.0f) {
+        have_ = true, x_ = car.x, y_ = car.y, heading_ = heading, path_ = heading, z_ = car.z, vz_ = 0;
+        roll_ = std::asin(std::clamp(car.left_z, -1.0f, 1.0f)), roll_rate_ = 0;
+        out.load = load_;
+        return out;
+    }
+    frames_++;
+    const float speed = std::fabs(car.speed);
+    const float path = moved > 0.005f ? -float(std::atan2(dy, dx)) : path_;
+    // The yaw over the step's distance and the path's curvature (1/m), smoothed as SR2's rates
+    // (the position's 1/65536 m steps jitter the path a little from step to step)
+    if (moved > 0.02f) {
+        turn_ += 0.5f * (std::clamp(wrap(heading - heading_) / moved, -0.5f, 0.5f) - turn_);
+        bend_ += 0.3f * (std::clamp(wrap(path - path_) / moved, -0.5f, 0.5f) - bend_);
+    } else
+        turn_ = bend_ = 0;
+    const float turn = turn_, bend = bend_;
+    const float vz = (car.z - z_) * 60.0f;
+    const float roll = std::asin(std::clamp(car.left_z, -1.0f, 1.0f));
+    const float roll_rate = (roll - roll_) * 60.0f;
+    const float jolt_v = frames_ >= 2 ? vz - vz_ : 0.0f, jolt_roll = frames_ >= 2 ? roll_rate - roll_rate_ : 0.0f;
+    x_ = car.x, y_ = car.y, heading_ = heading, path_ = path, z_ = car.z, vz_ = vz, roll_ = roll, roll_rate_ = roll_rate;
+
+    seed_ = seed_ * 1664525u + 1013904223u;
+    const float rnd = float(seed_ >> 8) / float(1 << 24) * 2.0f - 1.0f;   // -1..1
+    const float road = 2.0f * t.road;   // (ROAD FEEL's 50 % as the parts are written)
+    const float pace = std::min(1.0f, speed / 20.0f);
+
+    // The ground: the grip under the wheels (the steering's weight with it), how rough
+    int in_air = 0, snowy = 0;
+    float mu = 0, texture = 0;
+    for (int w = 0; w < 4; w++) {
+        in_air += car.ground[w] == FfbGround::AIR;
+        snowy += car.ground[w] == FfbGround::SNOW;
+        mu += 0.25f * std::clamp(car.grip[w], 0.25f, 1.0f);
+        texture += 0.25f * rough(car.ground[w]);
+    }
+    const float snow_part = float(snowy) / 4.0f;
+    // The tyres' peak slip angle, rad (later on loose ground): 7 degrees on a road, past SR2's 4.6.
+    // Its 4.6 made a stiff spring around where the front wheels go (0.13 of force a degree), and
+    // Speed Busters' cars straighten out of a drift in 0.15-0.25 s (SR2's take longer): the wheel,
+    // still counter-steered, was yanked back to the centre (a test drive, 2026-12-12)
+    const float peak = 0.12f + 0.14f * (1.0f - mu);
+    // The front wheels' load: gone in the air, back over a few frames on landing
+    if (in_air == 4) load_ *= 0.6f;
+    else load_ += 0.15f * (1.0f - load_);
+
+    float force = 0, sat_force = 0;
+    {
+        const float beta = speed > 3.0f && moved > 0.005f ? wrap(path - heading) : 0.0f;
+        const float lat_g = std::clamp(speed * speed * bend / G, -4.0f, 4.0f);
+        const float front_dir = std::clamp(beta + A_FRONT * turn, -1.2f, 1.2f);
+        const float alpha = car.steer * car.lock - front_dir;
+        parts.beta = beta, parts.yaw = turn, parts.lat_g = lat_g, parts.alpha = alpha;
+
+        const float a = std::fabs(alpha);
+        const float f = a < peak ? std::sin(0.5f * PI * a / peak) : 0.4f + 0.6f * std::exp(-(a - peak) / 0.25f);
+        const float trail = a < peak ? 1.0f : 0.35f + 0.65f * std::exp(-(a - peak) / 0.15f);
+        const float sat = -sgn(alpha) * f * 0.55f;
+        // (all of it at 2.5 g: Speed Busters' cars corner at 1 g and more half the time, up to 2.5,
+        // where SR2's 1.3 had it full in nearly every bend)
+        const float corner = -sgn(alpha) * std::min(1.0f, std::fabs(lat_g) / 2.5f) * std::min(1.0f, a / peak) * trail * 0.45f;
+        // None standing, growing with speed; lighter on loose ground, and gone with the car
+        // sideways or going backwards
+        const float sf = smooth(1.0f, 14.0f, speed) * (0.75f + 0.25f * std::min(1.0f, speed / 40.0f));
+        const float spinning = 1.0f - smooth(1.2f, 1.6f, std::fabs(beta));
+        const float scale = (0.3f + 0.7f * mu) * sf * load_ * spinning * t.sat;
+        // Smoothed, and no quicker than 0.07 a step: from one side's full pull to the other's in
+        // about a quarter of a second (a drift's end flipped it in 0.1 s: a snap)
+        sat_ += std::clamp(0.6f * ((sat + corner) * scale - sat_), -0.07f, 0.07f);
+        parts.sat = sat * scale, parts.corner = corner * scale;
+        sat_force = sat_;
+        force += sat_force;
+    }
+
+    // Centring at low speed, where the tyres align nothing
+    parts.centre = -car.steer * t.centre * 0.9f * (1.0f - smooth(2.0f, 12.0f, speed)) * load_;
+    force += parts.centre;
+
+    // The ground under the wheels in two layers: a wander about 5 times a second (stones and
+    // ruts nudging the wheel), and a vibration quicker with the speed (4 to 15 a second)
+    if (frames_ % 6 == 0) wander_to_ = rnd;
+    wander_ += 0.25f * (wander_to_ - wander_);
+    phase_ += std::clamp(speed * 0.4f, 4.0f, 15.0f) / 60.0f;
+    if (phase_ >= 1.0f) phase_ -= 1.0f;
+    const float vib = phase_ < 0.5f ? 1.0f : -1.0f;
+    parts.surface = (0.12f * (1.0f + 0.3f * snow_part) * wander_ + 0.07f * (1.0f - 0.8f * snow_part) * vib) * texture * pace * road * load_;
+    force += parts.surface;
+
+    // Bumps: the roll's jolts kick the wheel to their side, the vertical ones (and the game's
+    // own bumps) shake it
+    bump_ = 0.6f * bump_ + std::clamp(-jolt_roll / 0.6f, -1.0f, 1.0f) * 0.5f;   // (the roll + lifts the left)
+    const float vertical = std::min(1.0f, std::fabs(jolt_v) / 0.6f + ev.bump);
+    parts.bump = (0.22f * bump_ + 0.12f * vertical * (frames_ & 1 ? 1.0f : -1.0f)) * std::min(1.0f, 0.3f + speed / 15.0f) * road * load_;
+    force += parts.bump;
+
+    // A gear change: a short knock in the wheel
+    if (ev.gear) gear_ = 1.0f;
+    parts.gear = 0.08f * gear_ * (frames_ & 1 ? 1.0f : -1.0f) * road;
+    force += parts.gear;
+    gear_ = gear_ > 0.2f ? gear_ * 0.6f : 0.0f;
+
+    // The nitro: a buzz as long as the game's Turbo_FX (whl.ifr: up over 0.4 s, down over the
+    // 2.85 s after), quicker than the gear's knock
+    if (ev.nitro) nitro_ = 0;
+    float nitro = 0;
+    if (nitro_ >= 0) {
+        const float s = float(nitro_) / 60.0f;
+        nitro = s < 0.4f ? s / 0.4f : std::max(0.0f, 1.0f - (s - 0.4f) / 2.85f);
+        if (++nitro_ > 195) nitro_ = -1;
+    }
+    parts.nitro = 0.15f * nitro * (frames_ & 1 ? 1.0f : -1.0f) * road;
+    force += parts.nitro;
+
+    // The hits, from the game's own: a wall (a knock), another car (a collision, half again
+    // as strong: felt short of what it looked in SR2), each pulling the wheel away from its side
+    float hit = 0, side = 0;
+    bool car_hit = false;
+    if (ev.knock > 0) hit = std::clamp(0.3f + ev.knock, 0.3f, 1.0f), side = ev.knock_side;
+    if (ev.collision > 0 && std::clamp(0.3f + 1.5f * ev.collision, 0.3f, 1.0f) >= hit)
+        hit = std::clamp(0.3f + 1.5f * ev.collision, 0.3f, 1.0f), side = ev.collision_side, car_hit = true;
+    if (cool_ > 0) cool_--;
+    else last_hit_ = 0;
+    // (the game knocks again and again while the car scrapes along a wall: that is the scrape
+    // below, not new hits; one crash is one pull for 1 s, unless it gets much harder)
+    if (hit > 0 && ((cool_ == 0 && !(scraping_ && !car_hit)) || hit > last_hit_ + 0.25f)) {
+        const float away = side != 0 ? -sgn(side) : ((frames_ & 1) ? 1.0f : -1.0f);   // (from the right: to the left)
+        impact_target_ = away * (0.45f + 0.85f * hit) * (car_hit ? 1.5f : 1.0f);
+        impact_hold_ = 18 + int(24.0f * hit);   // held 0.3..0.7 s
+        jolt_frames_ = 3;
+        rattle_ = std::max(rattle_, hit);
+        last_hit_ = hit;
+        cool_ = 60;
+    }
+    if (impact_hold_ > 0) {
+        impact_ += 0.5f * (impact_target_ - impact_);
+        impact_hold_--;
+    } else
+        impact_ *= 0.92f;
+    // Scraping along a wall: from the game's start to its end, a pull away from the wall with a judder
+    if (ev.scrape_on) scraping_ = true, scrape_side_ = ev.scrape_side != 0 ? -sgn(ev.scrape_side) : 0.0f;
+    if (ev.scrape_off) scraping_ = false;
+    const float l_scrape = scraping_ ? std::clamp(0.35f + 0.6f * ev.scrape, 0.35f, 0.8f) * std::clamp(speed / 30.0f, 0.3f, 1.0f) : 0.0f;
+    scrape_ = std::max(scrape_ * 0.85f, l_scrape);
+    // A landing: a thump that rings down at about 10 Hz over a quarter of a second, as hard as
+    // the game has it (a crash landing all of it), or as the flight was long when it has none
+    if (in_air == 4) air_++;
+    else {
+        if (air_ >= 6) thump_ = std::max(thump_, std::clamp(float(air_) / 25.0f, 0.5f, 1.0f)), landed_ = 0;
+        air_ = 0;
+    }
+    if (ev.landing > 0) thump_ = std::max(thump_, ev.crash_landing ? 1.0f : std::clamp(0.4f + ev.landing, 0.4f, 0.9f)), landed_ = 0;
+    float thump = 0;
+    if (landed_ >= 0) {
+        thump = thump_ * ((landed_ / 3) & 1 ? -1.0f : 1.0f);
+        thump_ *= 0.88f;
+        if (++landed_ > 18 || thump_ < 0.02f) landed_ = -1, thump_ = 0;
+    }
+    const float alt2 = (frames_ >> 1) & 1 ? 1.0f : -1.0f;
+    float jolt = 0;
+    if (jolt_frames_ > 0) {
+        jolt = impact_target_ * (jolt_frames_ == 3 ? 0.8f : 0.5f);
+        jolt_frames_--;
+    }
+    // (while it pulls, the steering's own force halved: the car shoved, its tyres scrubbing)
+    if (impact_hold_ > 0) force -= 0.5f * sat_force;
+    parts.impact = (jolt + impact_ + 0.25f * rattle_ * alt2 + scrape_ * (0.45f * scrape_side_ + 0.2f * alt2) + 1.6f * thump) * t.impacts;
+    force += parts.impact;
+    rattle_ *= 0.85f;
+    if (std::fabs(impact_) < 0.01f && impact_hold_ == 0) impact_ = 0;
+    if (rattle_ < 0.01f) rattle_ = 0;
+    if (scrape_ < 0.01f) scrape_ = 0;
+
+    out.force = std::clamp(force, -1.0f, 1.0f);
+    out.load = load_;
+    out.shake = std::clamp(std::max({hit, rattle_, scrape_, thump_, texture * pace * t.road, 0.5f * nitro}), 0.0f, 1.0f);
+    if (g_log)
+        std::printf("[ffb model] v %5.1f beta %+.3f yaw %+.4f latg %+.2f alpha %+.3f | sat %+.2f corner %+.2f centre %+.2f "
+                    "surface %+.2f bump %+.2f gear %+.2f nitro %+.2f impact %+.2f -> %+.2f load %.2f\n",
+                    speed, parts.beta, parts.yaw, parts.lat_g, parts.alpha, parts.sat, parts.corner, parts.centre,
+                    parts.surface, parts.bump, parts.gear, parts.nitro, parts.impact, out.force, out.load);
+    return out;
+}
+
+void ffb_model_publish(const FfbOut& out) {
+    std::lock_guard<std::mutex> l(g_lock);
+    g_out = out;
+    g_at = qpc_seconds();
+}
+
+bool ffb_model_latest(FfbOut& out) {
+    std::lock_guard<std::mutex> l(g_lock);
+    if (g_at < 0 || qpc_seconds() - g_at > 0.25) return false;
+    out = g_out;
+    return true;
+}

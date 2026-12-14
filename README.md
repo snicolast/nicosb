@@ -94,6 +94,12 @@ OPTIONS > WHEEL (or `SpeedBusters.exe --wheel-setup`) asks for each control in t
 paddles, an H shifter, a hand brake, on any USB device) and keeps them in `save/wheel.ini`; the
 `wheel.ini` of Sega Rally 2 Native works here as it is. An H shifter needs the manual transmission.
 
+The wheel's force feedback (OPTIONS > WHEEL > FFB MODE) is the game's own by default (ORIGINAL).
+ENHANCED, as Sega Rally 2 Native's, works the force out from what the car does instead: the tyres
+pull the wheel where the car goes (heavy in the bends, light when the front lets go, into the
+counter-steer in a slide), the ground under the wheels, bumps, and the game's own hits and landings,
+each to its side, with SELF ALIGNING, ROAD FEEL, IMPACTS and DAMPER for their strengths.
+
 ## More
 
 - **Graphics problem?** F9 saves a snapshot of the frame in `out\snaps\`: attach it to an issue.

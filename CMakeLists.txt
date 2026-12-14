@@ -138,6 +138,7 @@ add_library(spb_input STATIC
     src/runtime/bindings.cpp
     src/runtime/gamepad.cpp
     src/runtime/inputs.cpp
+    src/runtime/ffb_model.cpp
     src/runtime/force_effects.cpp
     src/runtime/pad_rumble.cpp
     src/runtime/wheel.cpp)
