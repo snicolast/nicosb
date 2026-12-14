@@ -17,9 +17,7 @@
 </p>
 
 > [!NOTE]
-> Work in progress. The original program runs recompiled to 64 bits, its menus and races included,
-> but building it still needs a developer's step (the list of the game's functions, made once with
-> Ghidra). What the menus show as COMING SOON is not done yet.
+> More options (motion between frames, ray tracing, surround sound) are on the way: the menu shows them as COMING SOON until they are done.
 
 ## What you get
 
