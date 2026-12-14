@@ -35,7 +35,7 @@
 
 ## ⚠️ Game not included
 
-- Your own **GOG edition** of Speed Busters (`SpeedBusters.exe` of 1999-10-05, with `RenderD3D5.dll`).
+- Your own **[GOG edition](https://www.gog.com/game/speed_busters)** of Speed Busters (`SpeedBusters.exe` of 1999-10-05, with `RenderD3D5.dll`).
 - The 1999 retail CD is a different program and will not work. The install is checked when the game is built.
 
 ## Install
