@@ -35,26 +35,29 @@
 
 ## ⚠️ Game not included
 
-You need your own **GOG edition** of Speed Busters (`SpeedBusters.exe` of 1999-10-05, MSVC 6, with
-`RenderD3D5.dll`). The 1999 retail CD is a different program and is not supported. Nothing of the
-game is in this repository; `tools/game.py` finds your install and checks it.
+- Your own **GOG edition** of Speed Busters (`SpeedBusters.exe` of 1999-10-05, with `RenderD3D5.dll`).
+- The 1999 retail CD is a different program and will not work. The install is checked when the game is built.
 
-## Build
+## Install
 
-You need Windows 10/11 (64-bit), a GPU with a Vulkan 1.3 driver, Visual Studio 2022 Build Tools
-with the C++ tools, Python 3.10 or later, and, once, Ghidra 12.2 with a JDK 25 to list the game's
-functions. In cmd:
+> [!NOTE]
+> Nico SB is not in NicoLauncher yet: it will be there when it is out. Follow it on the launcher's **Roadmap**.
 
-```
-py -3 -m pip install capstone pyghidra
-py -3 tools\game.py --set "D:\Games\Speed Busters"
-py -3 tools\ghidra_functions.py
-build.bat
-```
+You need Windows 10/11 (64-bit) and a GPU with a Vulkan 1.3 driver (most from 2016 on).
 
-The whole setup, step by step and with what to do when a step fails, is in
-[docs/SETUP.md](docs/SETUP.md). The port's art (the HD HUD, the menus' pictures, the button
-pictures) is downloaded by the build from [Nico HD Packs](https://github.com/snicolast/nicohdpacks).
+Install it with **[NicoLauncher](https://github.com/snicolast/NicoLauncher-Hub)**, a free app that
+downloads, builds, updates and starts the game for you. No Visual Studio, nothing to set up by hand.
+
+1. Download NicoLauncher, either one:
+   - **[NicoLauncher-setup.exe](https://github.com/snicolast/NicoLauncher-Hub/releases/latest/download/NicoLauncher-setup.exe)**, the installer: run it.
+   - **[NicoLauncher-portable.zip](https://github.com/snicolast/NicoLauncher-Hub/releases/latest/download/NicoLauncher-portable.zip)**, everything in one folder: unzip it anywhere and run `NicoLauncher.exe`
+     ([portable mode](https://github.com/snicolast/NicoLauncher-Hub/blob/main/docs/portable.md)).
+2. In the launcher, open **Nico SB**, press **Install** and choose your Speed Busters folder when it asks.
+3. Press **Play**.
+
+### Update
+
+NicoLauncher tells you when there is something new. Press **Update**.
 
 ## Menus
 
@@ -97,6 +100,7 @@ paddles, an H shifter, a hand brake, on any USB device) and keeps them in `save/
 - **Graphics problem?** F9 saves a snapshot of the frame in `out\snaps\`: attach it to an issue.
 - `SpeedBusters.exe --debug` shows DEBUG in the main menu: with TRACKS at ALL, ARCADE can choose
   every track, locked or not, for as long as the game runs. Nothing is saved.
+- Building it by hand, for developers: [docs/SETUP.md](docs/SETUP.md).
 - [How it works](docs/ARCHITECTURE.md), the [recompilation](docs/recomp_plan.md), the
   [64-bit program](docs/phase5_plan.md) and the [renderer](docs/render_abi.md).
 - The HD HUD is drawn by `tools/make_hud_*.py` into `textures/hud/`; to change it for everyone, its
