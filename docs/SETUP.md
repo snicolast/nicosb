@@ -105,3 +105,5 @@ looked for in `C:\Apps\ReverseEng\ghidra\ghidra_12.2_PUBLIC`, or set `SPB_GHIDRA
 `JAVA_HOME`). It writes `out\decomp\SpeedBusters.exe_functions.txt`: from then on each build
 prints the functions in Ghidra's list that were not found, and
 `py -3 tools\x86recomp.py build\gen all --split --ghidra` translates from that list instead.
+`py -3 tools\compare_functions.py` translates the exe both ways into `out\compare` and
+says, function by function, what differs.
