@@ -98,9 +98,6 @@ paddles, an H shifter, a hand brake, on any USB device) and keeps them in `save/
 
 ## More
 
-- **Graphics problem?** F9 saves a snapshot of the frame in `out\snaps\`: attach it to an issue.
-- `SpeedBusters.exe --debug` shows DEBUG in the main menu: with TRACKS at ALL, ARCADE can choose
-  every track, locked or not, for as long as the game runs. Nothing is saved.
 - Building it by hand, for developers: [docs/SETUP.md](docs/SETUP.md).
 - [How it works](docs/ARCHITECTURE.md), the [recompilation](docs/recomp_plan.md), the
   [64-bit program](docs/phase5_plan.md) and the [renderer](docs/render_abi.md).
