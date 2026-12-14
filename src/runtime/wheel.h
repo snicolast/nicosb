@@ -106,3 +106,10 @@ void wheel_set_force(float force, float shake);
 // A game with a spring of its own (not Sega Rally 2's): 0..1. The wheel's is then this,
 // with GAIN, or CENTRING SPRING when that is stronger
 void wheel_set_spring(float strength);
+// FFB MODE ENHANCED (ffb_model.h): the force worked out from the car instead of the
+// game's effects, and its strengths (OPTIONS > WHEEL), for the game thread
+struct FfbTuning;
+bool wheel_ffb_enhanced();
+FfbTuning wheel_ffb_tuning();
+// ENHANCED: the damper's share, 0..1 (the front wheels' load: 0 in the air, the wheel light)
+void wheel_set_damper_load(float load);
