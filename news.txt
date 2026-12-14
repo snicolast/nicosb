@@ -10,3 +10,11 @@
 #   - text         a line of the entry (lines starting "- " get a bullet)
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
+
+[1] 2026-12-14
+- Nico SB is out as a preview: Speed Busters: American Highways, recompiled to run natively on PC
+- True widescreen up to 32:9 and an HD HUD redrawn for this port
+- Sun light and shadows, HDR lighting, ambient occlusion and bloom, sharp at any resolution
+- Gamepads and steering wheels, plugged in at any time, with vibration and force feedback
+- New menus over the game, championships saved after each race, or the 1998 original as it was
+- More options (motion between frames, ray tracing, surround sound) are on the way
