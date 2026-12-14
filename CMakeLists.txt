@@ -149,6 +149,14 @@ endif()
 
 add_executable(SpeedBusters src/runtime/app.cpp)
 target_link_libraries(SpeedBusters PRIVATE spb_runtime spb_input)
+if(WIN32)
+    # The icon (res/app.rc, made by tools/make_icon.py) is compiled in a target of
+    # its own, so rc.exe gets none of the include folders and defines of the game:
+    # with all of them (and a long folder path) the rc.exe of older Windows SDKs
+    # (10.0.19041) stops with "fatal error RC1107: invalid usage" (Sega Rally 2's issue #9)
+    add_library(SpeedBusters_res OBJECT res/app.rc)
+    target_sources(SpeedBusters PRIVATE $<TARGET_OBJECTS:SpeedBusters_res>)
+endif()
 
 # The game's code, translated by tools/x86recomp.py from the player's
 # SpeedBusters.exe and its DLLs (build.bat; derived from the game, never in the repository),
@@ -213,6 +221,13 @@ enable_testing()
 add_executable(test_game_dir tests/test_game_dir.cpp)
 target_link_libraries(test_game_dir PRIVATE spb_runtime)
 add_test(NAME game_dir COMMAND test_game_dir)
+# (the settings alone: the rest of spb_ui needs Windows)
+add_executable(test_settings tests/test_settings.cpp src/ui/frontend_settings.cpp)
+target_include_directories(test_settings PRIVATE src/ui)
+if(MSVC)
+    target_compile_definitions(test_settings PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+add_test(NAME settings COMMAND test_settings WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_executable(test_game_files tests/test_game_files.cpp)
 target_link_libraries(test_game_files PRIVATE spb_runtime)
 add_test(NAME game_files COMMAND test_game_files)
