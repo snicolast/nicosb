@@ -15,6 +15,8 @@
 /* C4733: the CRT's SEH frames (mov fs:[0], esp) set through __writefsdword; the
    handlers are the original's, registered in the original's own SAFESEH table */
 #pragma warning(disable: 4733)
+#elif defined(_WIN32)
+#include <intrin.h>                  /* the same, with llvm-mingw (NicoLauncher's builds) */
 #endif
 
 typedef struct {
