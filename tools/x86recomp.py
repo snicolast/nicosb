@@ -856,41 +856,48 @@ def main():
     data = in_data() if text else set()
     weak = set()                # (find) the exe's functions found only through a pointer
     while todo:
-        order = sorted(known)
-        ends = dict(zip(order, order[1:]))
-        for e in todo:
-            out[e] = one(e, ends.get(e))
-        new = calls - known
-        listed |= calls if discover or find else set()
-        # (find) what is called, all of it, before any pointer: a number that only looks
-        # like an address can then be told from one into a function's middle
-        if not (find and new):
-            ptrs = {a for a in imms if a not in known and a not in covered}
-            ptrs |= {a for a in data if a not in known and a not in covered and a not in owner and after_code(a)}
-            weak |= ptrs - new
-            new |= ptrs
-        todo = sorted(new)
-        known |= new
-    if find:
-        # a pointer found before the code around it was decoded, into one of its instructions
-        for e in sorted(weak & covered):
-            known.discard(e)
-            out.pop(e, None)
-    if discover or find:        # again, now that each one's end is known (the switches' tables)
-        order = sorted(known)
-        ends = dict(zip(order, order[1:]))
+        while todo:
+            order = sorted(known)
+            ends = dict(zip(order, order[1:]))
+            for e in todo:
+                out[e] = one(e, ends.get(e))
+            new = calls - known
+            listed |= calls if discover or find else set()
+            # (find) what is called, all of it, before any pointer: a number that only looks
+            # like an address can then be told from one into a function's middle
+            if not (find and new):
+                ptrs = {a for a in imms if a not in known and a not in covered}
+                ptrs |= {a for a in data if a not in known and a not in covered and a not in owner and after_code(a)}
+                weak |= ptrs - new
+                new |= ptrs
+            todo = sorted(new)
+            known |= new
         if find:
-            # a switch's table ends where the next function begins. Without fix-ups, a
-            # number in the data can look like an address in a function's middle: only
-            # the functions something calls (and the seeds) bound the others' tables
-            strong = sorted(known - weak)
-            ends = {}
+            # a pointer found before the code around it was decoded, into one of its instructions
+            for e in sorted(weak & covered):
+                known.discard(e)
+                out.pop(e, None)
+        if discover or find:        # again, now that each one's end is known (the switches' tables)
+            order = sorted(known)
+            ends = dict(zip(order, order[1:]))
+            if find:
+                # a switch's table ends where the next function begins. Without fix-ups, a
+                # number in the data can look like an address in a function's middle: only
+                # the functions something calls (and the seeds) bound the others' tables
+                strong = sorted(known - weak)
+                ends = {}
+                for e in known:
+                    i = bisect.bisect_right(strong, e)
+                    ends[e] = strong[i] if i < len(strong) else None
+                order = strong
             for e in known:
-                i = bisect.bisect_right(strong, e)
-                ends[e] = strong[i] if i < len(strong) else None
-            order = strong
-        for e in known:
-            out[e] = one(e, ends.get(e), order)
+                out[e] = one(e, ends.get(e), order)
+            # what the cases decoded only now call: 0x412d70 ends with a jmp into 0x413960's
+            # switch, whose four cases call 0x4139a0, 0x413a00, 0x413bb0 and 0x413d10, and
+            # those were left out (2026-12-14). Found, they are translated, and all again
+            todo = sorted(calls - known)
+            known |= set(todo)
+            listed |= set(todo)
     by_pointer = 0
     for e in sorted(out):
         r = out[e]
