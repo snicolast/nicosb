@@ -16,6 +16,10 @@
   <a href="https://buymeacoffee.com/snicolast8u"><img src="https://img.shields.io/badge/Buy_me_a_coffee-snicolast8u-FFDD00?logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
+<p align="center">
+  <img src="docs/img/california_beach.jpg" alt="Racing along the beach road in California, in true widescreen with the HD HUD" width="100%">
+</p>
+
 > [!NOTE]
 > More options (motion between frames, ray tracing, surround sound) are on the way: the menu shows them as COMING SOON until they are done.
 
@@ -32,6 +36,13 @@
 - **New menus** over the game at any time, and championships saved after each race.
 - **ENHANCED EDITION or 1998 ORIGINAL**: the new menus and graphics, or the game as it was, with its
   own main menu.
+
+<table>
+  <tr>
+    <td><img src="docs/img/jungle_road.jpg" alt="Chasing a rival down a red dirt road through the jungle"></td>
+    <td><img src="docs/img/stone_tunnel.jpg" alt="Side by side with a rival under the torch-lit stone arches of a tunnel"></td>
+  </tr>
+</table>
 
 ## ⚠️ Game not included
 
