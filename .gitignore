@@ -1,0 +1,20 @@
+# Nothing of the game is ever committed or distributed: no SpeedBusters.exe,
+# DataBin, Ubi's DLLs, or anything made from them (recompiled code included)
+build/
+out/
+data/
+save/
+__pycache__/
+*.pyc
+/SpeedBusters.exe
+*.dll
+*.spv
+game.path
+third_party/downloads/
+third_party/ngx/
+third_party/menu/
+# The art: Nico HD Packs' nicosb/, copied here by the build (cmake/hd_pack.cmake)
+/textures/
+/res/menu/
+/res/pad/
+/res/wheel/
