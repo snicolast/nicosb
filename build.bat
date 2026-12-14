@@ -16,19 +16,14 @@ if "%~1"=="" (
 ) else (
     %BUILD_PY% tools\game.py --set "%~1" || goto fail
 )
-rem The game's code as C, from the player's SpeedBusters.exe (docs/phase5_plan.md).
-rem It needs the list of the program's functions (out\decomp, made once with Ghidra:
-rem python tools\ghidra_functions.py); without it the program is built without the game
-if exist out\decomp\SpeedBusters.exe_functions.txt (
-    echo [2/5] Translating the game's code
-    %BUILD_PY% tools\x86recomp.py build\gen all --split || goto fail
-    %BUILD_PY% tools\x86recomp.py build\gen all --split --module CPA/DLL/menu.dll || goto fail
-    %BUILD_PY% tools\x86recomp.py build\gen all --split --module RenderD3D5.dll || goto fail
-    %BUILD_PY% tools\x86recomp.py build\gen all --split --module CPA/DLL/WAVx2BVR.dll || goto fail
-    %BUILD_PY% tools\x86recomp.py build\gen all --split --module CPA/DLL/APMP5BVR.dll || goto fail
-) else (
-    echo [2/5] No function list ^(python tools\ghidra_functions.py^): building without the game's code
-)
+rem The game's code as C, from the player's SpeedBusters.exe and its DLLs
+rem (docs/phase5_plan.md). The translator finds each module's functions itself
+echo [2/5] Translating the game's code
+%BUILD_PY% tools\x86recomp.py build\gen all --split || goto fail
+%BUILD_PY% tools\x86recomp.py build\gen all --split --module CPA/DLL/menu.dll || goto fail
+%BUILD_PY% tools\x86recomp.py build\gen all --split --module RenderD3D5.dll || goto fail
+%BUILD_PY% tools\x86recomp.py build\gen all --split --module CPA/DLL/WAVx2BVR.dll || goto fail
+%BUILD_PY% tools\x86recomp.py build\gen all --split --module CPA/DLL/APMP5BVR.dll || goto fail
 rem SDL3: downloaded once into third_party\downloads, CMake builds from there
 echo [3/5] Libraries
 call tools\get_deps.bat || goto fail

@@ -64,7 +64,8 @@ downloads, builds, updates and starts the game for you. No Visual Studio, nothin
    - **[NicoLauncher-setup.exe](https://github.com/snicolast/NicoLauncher-Hub/releases/latest/download/NicoLauncher-setup.exe)**, the installer: run it.
    - **[NicoLauncher-portable.zip](https://github.com/snicolast/NicoLauncher-Hub/releases/latest/download/NicoLauncher-portable.zip)**, everything in one folder: unzip it anywhere and run `NicoLauncher.exe`
      ([portable mode](https://github.com/snicolast/NicoLauncher-Hub/blob/main/docs/portable.md)).
-2. In the launcher, open **Nico SB**, press **Install** and choose your Speed Busters folder when it asks.
+2. In the launcher, open **Nico SB**, press **Install** and, when it asks, choose the `SpeedBusters.exe` in your GOG
+   Speed Busters folder. The game is read from there and that folder is never changed.
 3. Press **Play**.
 
 ### Update

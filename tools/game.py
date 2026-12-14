@@ -16,7 +16,7 @@ differs, so it is recognised and refused with a clear message.
 
   python tools/game.py              what it found and where from
   python tools/game.py --check      exit 1 unless it is the supported build
-  python tools/game.py --set DIR    write game.path
+  python tools/game.py --set DIR    write game.path (DIR, or the SpeedBusters.exe in it)
 """
 import argparse
 import hashlib
@@ -127,6 +127,8 @@ def main():
     ap.add_argument("--set", dest="set_dir", help="write game.path")
     ap.add_argument("--check", action="store_true", help="exit 1 unless it is the supported build")
     a = ap.parse_args()
+    if a.set_dir and os.path.isfile(a.set_dir) and os.path.basename(a.set_dir).lower() == EXE.lower():
+        a.set_dir = os.path.dirname(os.path.abspath(a.set_dir))     # its SpeedBusters.exe (NicoLauncher asks for it)
     if a.set_dir:
         if not is_install(a.set_dir):
             raise SystemExit("not a Speed Busters install (no %s and DataBin): %s" % (EXE, a.set_dir))

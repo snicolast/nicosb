@@ -114,6 +114,12 @@ Each ends in something that can be run and checked, and its own pull request.
   renderer that gives Ghidra's 160 but one that nothing refers to (0x100094e0), and
   the 4 only reached through pointers; for `menu.dll`, 1,670 (one is left out, a wait for
   the VGA's retrace through port 0x3da that Windows NT never allowed).
+- **The exe's functions are found the same way** (2026-12-14), so no player needs Ghidra:
+  from its entry point (and the few the port's own code names, `EXE_SEEDS`), everything
+  that is called, and then the addresses in the code and the data that point into the code
+  and into no function's middle. The exe has no fix-ups to tell a pointer from a number,
+  so only the functions something calls bound a switch's table. With a Ghidra list in
+  `out/decomp` the build says which of its functions were not found; `--ghidra` uses it.
 - **Addresses are the same in every run**: `menu.dll` at its own 0x10000000, the
   renderer at 0x11000000, the rest above 0x14000000. A DLL that is freed and loaded
   again starts from its file, as on Windows (the dialog loads and frees the renderer

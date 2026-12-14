@@ -12,7 +12,8 @@ else stops the translation of that function with the reason, so a function is
 either translated completely or not at all.
 
   python tools/x86recomp.py OUTDIR 0x48aa30 [0x... ...]
-  python tools/x86recomp.py OUTDIR all                          # every function Ghidra found
+  python tools/x86recomp.py OUTDIR all                          # every function, found by itself
+  python tools/x86recomp.py OUTDIR all --ghidra                 # Ghidra's list instead (tools/ghidra_functions.py)
   python tools/x86recomp.py OUTDIR all --module RenderD3D5.dll  # the renderer: recomp_renderd3d5_gen.c
   python tools/x86recomp.py OUTDIR all --split                  # for the 64-bit program: several files
   python tools/x86recomp.py OUTDIR all --split --module CPA/DLL/menu.dll    # (a DLL's functions are found without a list)
@@ -22,6 +23,11 @@ import os
 import struct
 import sys
 
+# capstone: the one pip installed, or the one NicoLauncher's build unpacks from its
+# wheel (hub.toml) for the launcher's own Python, which has no packages
+_PYLIB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "pylib")
+if os.path.isdir(_PYLIB):
+    sys.path.insert(0, _PYLIB)
 import capstone
 from capstone import x86
 
@@ -719,11 +725,27 @@ KEEP_NATIVE = {
 }
 
 
+# The exe's functions the port's own code calls or takes the place of (src/runtime): found
+# from the entry point anyway, and named here so they always are
+EXE_SEEDS = [
+    0x004833a0,     # WinMain (app.cpp)
+    0x00482d40,     # makes the game's window (app.cpp)
+    0x00474ea0,     # draws the track's sectors (guest_modules.cpp)
+    0x00446080,     # draws an object (guest_modules.cpp)
+    0x00477fa0,     # the frame clock (guest_modules.cpp)
+    0x0045c9d0,     # the processor's speed test (guest_modules.cpp)
+    0x0041b940,     # a car's force feedback block (winapi_dinput.cpp)
+]
+
+
 def main():
     args = sys.argv[1:]
     split = "--split" in args            # the 64-bit program: several files, built in parallel
     if split:
         args.remove("--split")
+    ghidra = "--ghidra" in args          # the exe's functions from Ghidra's list, as before 2026-12-14
+    if ghidra:
+        args.remove("--ghidra")
     module = "SpeedBusters.exe"
     if "--module" in args:                # another of the game's modules: the renderer
         i = args.index("--module")
@@ -737,11 +759,19 @@ def main():
     # its exports, what they call, and the addresses the loader fixes up, which tell
     # a pointer from a number that looks like one. The exe has no fix-ups.
     discover = split and movable and args[1:] == ["all"]
+    # The exe's are found the same way, from its entry point, without Ghidra: what the
+    # functions call first, then the addresses in the code and the data that point into
+    # it (no fix-ups here to tell a pointer from a number: see `weak` below). Nobody who
+    # builds the game needs Ghidra; a list made with tools/ghidra_functions.py is only
+    # compared with what was found (or used, with --ghidra)
+    find = not movable and args[1:] == ["all"] and not ghidra
+    listing = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "out", "decomp", module + "_functions.txt")
     if discover:
         entries = sorted({img.entry_point} | set(img.exports))
+    elif find:
+        entries = sorted({img.entry_point} | set(EXE_SEEDS))
     elif args[1:] == ["all"]:            # every function Ghidra found (out/decomp/<module>_functions.txt)
-        listing = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                               "out", "decomp", module + "_functions.txt")
         if os.path.exists(listing):
             entries = [int(line.split()[0], 16) for line in open(listing) if line.strip()]
         else:                            # it stays as it is, natively, until the list is made
@@ -766,7 +796,7 @@ def main():
     # that no known function's instructions cover, is translated too; then what
     # those refer to, until nothing new turns up.
     listed = set(entries)
-    start = img.entry_point if discover else min(entries, default=0)
+    start = img.entry_point if discover or find else min(entries, default=0)
     code_secs = [(a, n) for a, n, raw, rsize in img.secs if entries and a <= start < a + n]
     text = code_secs[0] if code_secs and args[1:] == ["all"] else None      # only with the whole list
     if discover:
@@ -778,7 +808,7 @@ def main():
         if (module, e) in KEEP_NATIVE and not split:          # (the 64-bit program has no native code)
             return KEEP_NATIVE[(module, e)]
         try:
-            t = Translator(img, e, end, movable, "f" if rb == "g_rb" else stem[7:], discover, known)
+            t = Translator(img, e, end, movable, "f" if rb == "g_rb" else stem[7:], discover or find, known)
             name, code = t.translate()
         except (Unsupported, capstone.CsError, struct.error, IndexError) as exc:
             return str(exc) or type(exc).__name__
@@ -824,20 +854,41 @@ def main():
 
     todo, known = list(entries), set(entries)
     data = in_data() if text else set()
+    weak = set()                # (find) the exe's functions found only through a pointer
     while todo:
         order = sorted(known)
         ends = dict(zip(order, order[1:]))
         for e in todo:
             out[e] = one(e, ends.get(e))
-        new = {a for a in imms if a not in known and a not in covered}
-        new |= {a for a in data if a not in known and a not in covered and a not in owner and after_code(a)}
-        new |= calls - known
-        listed |= calls if discover else set()
+        new = calls - known
+        listed |= calls if discover or find else set()
+        # (find) what is called, all of it, before any pointer: a number that only looks
+        # like an address can then be told from one into a function's middle
+        if not (find and new):
+            ptrs = {a for a in imms if a not in known and a not in covered}
+            ptrs |= {a for a in data if a not in known and a not in covered and a not in owner and after_code(a)}
+            weak |= ptrs - new
+            new |= ptrs
         todo = sorted(new)
         known |= new
-    if discover:                # again, now that each one's end is known (the switches' tables)
+    if find:
+        # a pointer found before the code around it was decoded, into one of its instructions
+        for e in sorted(weak & covered):
+            known.discard(e)
+            out.pop(e, None)
+    if discover or find:        # again, now that each one's end is known (the switches' tables)
         order = sorted(known)
         ends = dict(zip(order, order[1:]))
+        if find:
+            # a switch's table ends where the next function begins. Without fix-ups, a
+            # number in the data can look like an address in a function's middle: only
+            # the functions something calls (and the seeds) bound the others' tables
+            strong = sorted(known - weak)
+            ends = {}
+            for e in known:
+                i = bisect.bisect_right(strong, e)
+                ends[e] = strong[i] if i < len(strong) else None
+            order = strong
         for e in known:
             out[e] = one(e, ends.get(e), order)
     by_pointer = 0
@@ -900,6 +951,15 @@ def main():
         len(done), " (%d of them found through pointers)" % by_pointer if by_pointer else "", len(failed), path))
     for e, why in failed:
         print("  %08x: %s" % (e, why))
+    if find and os.path.exists(listing):
+        # Ghidra's list, where a developer has one: what it has that was not found. A function
+        # nothing calls and no pointer names never runs, so a few of those are expected
+        theirs = {int(line.split()[0], 16) for line in open(listing) if line.strip()}
+        ours = {e for e, _, _, _ in done}
+        missing = sorted(theirs - ours)
+        inside = sum(1 for a in missing if a in covered or a in owner)
+        print("Ghidra's list: %d functions, %d of them not found here (%d inside code translated with another)%s" % (
+            len(theirs), len(missing), inside, ": " + " ".join("%08x" % a for a in missing[:60]) if missing else ""))
 
 
 if __name__ == "__main__":
