@@ -20,6 +20,8 @@
 #include <filesystem>
 #include <string>
 
+#include <windows.h>
+
 #include "clock.h"
 #include "game_dir.h"
 #include "inputs.h"
@@ -127,7 +129,21 @@ static int play(const std::string& game, const std::string& save, const std::str
 }
 #endif
 
+// A Windows program, with no console window of its own (NicoLauncher and a double click start it so,
+// as the other games). Its messages go where they are sent (ctest, a pipe, a file); started from a
+// console, to that console; --wheel-setup, which is only messages, opens one if there is none
+static void console(bool need) {
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out && out != INVALID_HANDLE_VALUE) return;
+    if (AttachConsole(ATTACH_PARENT_PROCESS) || (need && AllocConsole())) {
+        FILE* f;
+        freopen_s(&f, "CONOUT$", "w", stdout);
+        freopen_s(&f, "CONOUT$", "w", stderr);
+    }
+}
+
 int main(int argc, char** argv) {
+    console(argc > 1 && !std::strcmp(argv[1], "--wheel-setup"));
     boot_log("start");
     // --debug, anywhere on the command line: the main menu's DEBUG (as SPB_DEBUG_MENU, frontend.cpp)
     for (int i = 1; i < argc; i++)

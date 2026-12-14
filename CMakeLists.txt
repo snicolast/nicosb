@@ -151,7 +151,9 @@ if(MSVC)
     target_compile_definitions(spb_input PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
-add_executable(SpeedBusters src/runtime/app.cpp)
+# WIN32: no console window behind the game (SDL_main.h gives it its WinMain); app.cpp finds
+# one for its messages when there is one to find
+add_executable(SpeedBusters WIN32 src/runtime/app.cpp)
 target_link_libraries(SpeedBusters PRIVATE spb_runtime spb_input)
 if(WIN32)
     # The icon (res/app.rc, made by tools/make_icon.py) is compiled in a target of
