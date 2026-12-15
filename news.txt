@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[2] 2026-12-16
+- Fixed a startup crash on French AZERTY keyboards. You can keep your usual Windows keyboard layout.
+
 [1] 2026-12-14
 - Nico SB is out as a preview: Speed Busters: American Highways, recompiled to run natively on PC
 - True widescreen up to 32:9 and an HD HUD redrawn for this port

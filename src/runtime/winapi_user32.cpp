@@ -142,11 +142,23 @@ void RegisterWindowMessageA_(Ctx* c) {
     c->eax = RegisterWindowMessageW(from_1252(guest_str(ARG(0))).c_str());
 }
 
+// The GOG exe's layout check at 0x455f30 asks about scan code 0x10 on both
+// startup threads. Its AZERTY branch leads to "cpa\dll*SND_CPA.INI" (#16).
+// Give just that probe the US key name. Menus still get the player's key
+// names and DirectInput still reads the original scan codes.
+constexpr wchar_t layout_key(uint32_t return_address, uint32_t key, wchar_t name) {
+    return return_address == 0x00455f49 && key == 0x00100001 && name == L'A' ? L'Q' : name;
+}
+static_assert(layout_key(0x00455f49, 0x00100001, L'A') == L'Q');
+static_assert(layout_key(0x00455f49, 0x00100001, L'Q') == L'Q');
+static_assert(layout_key(0x00455f49, 0x00150001, L'Z') == L'Z');
+static_assert(layout_key(0x10001000, 0x00100001, L'A') == L'A');
+
 void GetKeyNameTextA_(Ctx* c) {
-    // (lparam of a key's message, buffer, size): the player's own keyboard. The game
-    // asks for two keys' names to tell an AZERTY or QWERTZ one (0x455f30)
     wchar_t w[64];
-    int n = GetKeyNameTextW((LONG)ARG(0), w, 64);
+    const uint32_t key = ARG(0);
+    int n = GetKeyNameTextW((LONG)key, w, 64);
+    if (n == 1) w[0] = layout_key(c->eip, key, w[0]);
     std::string s = to_1252(std::wstring(w, (size_t)std::max(n, 0)));
     uint32_t size = ARG(2);
     c->eax = 0;
