@@ -131,6 +131,7 @@ void call_out(Ctx* c, uint32_t target, uint32_t from) {
     if (target >= THUNK_BASE && i < g_thunk_count) {
         const Thunk& t = g_thunks[i];
         if (g_stopping || g_frozen || t_thread->suspended > 0 || t_thread->ended) guest_check_stop();
+        c->eip = from;   // the guest return address, already off the stack when an import runs
         if (!t.fn) throw GuestStop(false, t.name + " is not implemented (called from " + hex(from) + ")");
         if (g_trace) {
             uint32_t args[6];
