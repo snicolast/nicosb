@@ -39,10 +39,10 @@ layout(location = 6) out vec4 vNormal;
 invariant gl_Position;
 // SUN SHADOWS: the sun's shadow map and this frame's view of it (vk_tl.inc's TLSun)
 layout(set = 1, binding = 1) uniform Sun {
-    mat4 shadow[2];  // view space to each map, near the camera and all the way: x, y -1..1, z 0..1 (nearer the sun the larger)
+    mat4 shadow[3];  // view space to the near, middle and far maps
     vec4 sun;        // towards the sun, in view space; w how much of the light a shadow takes
     vec4 params;     // x 1 / a map's size, w how far casters go
-    vec4 bias;       // each map's normal offset and depth bias (xy the near one's)
+    vec4 cascade[3];  // normal offset, depth bias, blend start and end (metres)
     vec4 sky;        // tl.frag's
     vec4 env;        // tl.frag's
 } sunu;
