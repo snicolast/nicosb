@@ -24,6 +24,8 @@ extern "C" {
 #include "x86_rt.h"
 }
 
+struct _EXCEPTION_POINTERS;     // <windows.h>'s EXCEPTION_POINTERS
+
 namespace spb {
 
 // Why the guest stopped: reached the address asked for (ok), or an import
@@ -58,6 +60,9 @@ uint32_t guest_thread_host_id(uint32_t id);                 // the calling one's
 void guest_stop(bool ok, const std::string& what);
 // Signalled once the game is being stopped (a HANDLE)
 void* guest_stop_event();
+// A crash in a sentence, for the log: a guest address the game's code could not
+// reach, or the module and offset of ours (or a driver's) that faulted
+void guest_describe_fault(_EXCEPTION_POINTERS* ep, char* out, size_t cap);
 // Throws when the game is being stopped or another of its threads ended this
 // one (TerminateThread); waits while one has it suspended. Every call out of
 // the translated code does it
