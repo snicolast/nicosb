@@ -347,8 +347,10 @@ void d3d_present(const Surface& back) {
     vulkan();
     if (int wide = g_wide; wide >= 0)
         WR32(GAME_GRAPHICS, wide ? RD32(GAME_GRAPHICS) | GAME_16X9 : RD32(GAME_GRAPHICS) & ~GAME_16X9);
+    modules_track_finish(true);
     modules_hud_place();
     cursor_over(back);
+    tl_frame_order_skids();
     const TLFrame* f = tl_frame_take();
     if (g_page) back_pixels(back);
     bool out = dump_path() && g_frame % 30 == 0;
@@ -548,6 +550,7 @@ void Viewport_Clear(Ctx* c) {
         if (back && back->pixels) {
             std::memset(ptr(back->pixels), 0, (size_t)back->pitch * back->h);
             tl_frame_reset();                       // whatever there was is under it
+            modules_track_finish(false);
             modules_hud_forget();
             d3d_page(true);
         }

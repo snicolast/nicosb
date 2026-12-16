@@ -16,6 +16,10 @@ extern "C" {
 
 typedef struct { float x, y, z, rhw; unsigned color, specular; float u, v; } TLVert;   /* D3DTLVERTEX */
 
+/* Keep casters beyond the last visible shadow so their shadows can reach back into view. */
+#define TL_SHADOW_RANGE 320.0f
+#define TL_CASTER_RANGE (TL_SHADOW_RANGE + 80.0f)
+
 /* fixed-function state that needs its own Vulkan pipeline */
 #define TL_KEY_BLEND      0x1u          /* bits 1..4 source blend, 5..8 destination */
 #define TL_KEY_ZTEST      0x200u
@@ -85,6 +89,8 @@ void tl_frame_cast(const TLVert *verts, unsigned n, const TLBatch *state);
 void tl_frame_over(const TLVert corners[4], int slot);
 /* how many triangle-list indices the frame has so far */
 unsigned tl_frame_indices(void);
+/* After all draws, put the road's tyre marks under the cars in each view. */
+void tl_frame_order_skids(void);
 /* the frame so far, NULL when it has no polygons; after it was drawn, reset */
 const TLFrame *tl_frame_take(void);
 void tl_frame_reset(void);

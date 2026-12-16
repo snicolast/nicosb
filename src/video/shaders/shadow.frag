@@ -4,10 +4,10 @@
 // alpha test. (Its own shader: tl.frag reads the map, which is being drawn here.)
 layout(set = 0, binding = 0) uniform sampler2DArray tex;   // layers: 0 without the colour key, 1 with it
 layout(set = 1, binding = 1) uniform Sun {
-    mat4 shadow[2];
+    mat4 shadow[3];  // view space to the near, middle and far maps
     vec4 sun;
     vec4 params;     // w: how far casters go
-    vec4 bias;
+    vec4 cascade[3];  // normal offset, depth bias, blend start and end (metres)
     vec4 sky;
     vec4 env;        // tl.frag's
 } sunu;

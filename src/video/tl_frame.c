@@ -183,6 +183,45 @@ void tl_frame_clear_z(void)
     b->flags = TL_CLEAR_Z;
 }
 
+/* The original draws tyre marks late, far enough in front of the road to pass
+   the depth test on the rear bumper too (California F9). Their texture varies
+   by car. Look for the multiplicative ZERO/SRCCOLOR strips with five repeats
+   along the tread, unlike the clamped blobs under the cars. Clipping can
+   interpolate either end of a strip. */
+static int is_skid(const TLBatch *b)
+{
+    const unsigned key = TL_KEY_BLEND | (1u << 1) | (3u << 5) | TL_KEY_ZTEST | (4u << 11);
+    if (b->key != key || (b->flags & ~(TL_FOG | TL_SPECULAR)) != (TL_TEXTURED | (1u << 8))) return 0;
+    int repeated = 0;
+    for (unsigned k = 0; k < b->count; ++k) {
+        unsigned i = g_idx[b->first + k];
+        if (i >= (unsigned)g_nverts) return 0;
+        const TLVert *v = &g_verts[i];
+        if (v->u < -0.01f || v->u > 1.01f || v->v < -0.01f || v->v > 5.01f) return 0;
+        if (v->v >= 4.99f) repeated = 1;
+    }
+    return repeated;
+}
+
+/* The road is already drawn when the cars start. These strips test depth
+   but never write it, so draw them there, keeping their order and the game's
+   depth offset on slopes. Never move them across a view's depth clear. */
+void tl_frame_order_skids(void)
+{
+    int car = -1;
+    for (int i = 0; i < g_nbatches; ++i) {
+        TLBatch *b = &g_batches[i];
+        if (b->flags == TL_CLEAR_Z) car = -1;
+        else if (car < 0) {
+            if ((b->flags & TL_CAR) && !(b->flags & TL_CASTER_ONLY)) car = i;
+        } else if (is_skid(b)) {
+            TLBatch skid = *b;
+            memmove(g_batches + car + 1, g_batches + car, (size_t)(i - car) * sizeof *b);
+            g_batches[car++] = skid;
+        }
+    }
+}
+
 const TLFrame *tl_frame_take(void)
 {
     if (!g_nbatches) return NULL;

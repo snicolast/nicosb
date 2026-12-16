@@ -88,17 +88,11 @@ extern "C" void vkp_set_track_sun(float azimuth, float elevation);
 // (where it is in the world, x, y and z, 16.16 metres, then its three rows, x to the right, y up and z
 // ahead, 16.16), the world's x, y and z (up) as columns, with the camera's z ahead and ours behind,
 // and its x the other way round from the screen's (else the sun turned against the camera, twice as
-// far round the world, Sergi 2026-12-10). Taken in the frame, given to the renderer when the next
-// view begins, as the frame is shown
-float g_axes[9];
-bool g_axes_new;
+// far round the world, Sergi 2026-12-10). Publish the camera and lens together in SECTORS_DRAW:
+// the first grid frame is presented before the next view, while the last lens was the menu's.
 uint32_t g_view_frame;                      // the screen's views
 std::atomic<bool> g_shadows;                // SUN SHADOWS
 bool g_whole_view;
-void camera_noted() {
-    if (g_axes_new) vkp_set_world(g_axes), g_axes_new = false;
-    ++g_view_frame;
-}
 
 void view_drawn(Ctx* c);
 // The screen's view: after it, the lens _SetRenderState@4 set for it (the frame's point straight
@@ -109,7 +103,7 @@ void view_noted(Ctx* c) {
     uint32_t view = RD32(c->esp + 4);
     bool whole = view && (RD32(view) & 2) && RD32(view + 16) == 0 && RD32(view + 20) == 0 &&
                  RD32(view + 24) == RD32(view + 8) && RD32(view + 28) == RD32(view + 12);
-    if (whole) camera_noted();
+    if (whole) ++g_view_frame;
     g_whole_view = whole;
     view_drawn(c);
     if (!whole) return;
@@ -182,7 +176,6 @@ void view_drawn(Ctx* c) {
 // track's own polygons, which the game draws, cast nothing
 constexpr uint32_t SECTORS_DRAW = 0x00474ea0, OBJECT_DRAW = 0x00446080, NODES = 0x005b90c4, NODE_COUNT = 0x005b90c8,
                    SECTOR_OF = 0x0063c580, SECTOR_CAR = 0xddc, VIEWED_CAR = 0x006381a8;
-constexpr float CASTERS_FAR = 255.0f;       // metres: beyond it nothing casts (vk_tl.inc: T_SHADOW_RANGE x 1.25, and a little more)
 constexpr uint32_t NODE_SIZE = 0x70, NODE_OBJECT = 0x400, OBJECT_SIZE = 0x118;
 constexpr uint32_t FACE_STATES = 0xe00f7;   // the flags a face's states depend on (FUN_1000c0a0, FUN_10008f10)
 struct TrackCorner { float p[3], u, v; };
@@ -368,10 +361,16 @@ uint64_t material_picture(uint32_t material, uint32_t flags, bool* alpha, bool* 
     *blended = (g_guest[t + 0x28] & 4) != 0;
     return d3d_texture_picture(RD32(t + 0x18), alpha);
 }
-uint64_t like_key(uint32_t flags, bool alpha, bool blended) { return flags | (uint64_t)alpha << 32 | (uint64_t)blended << 33; }
+// U/V wrapping is already applied per face by track_cast (f.clamp). It does not change
+// whether a material casts or how its alpha is tested. Match across address modes so
+// off-screen cutouts such as California's starting banner cast before their first draw.
+uint64_t like_key(uint32_t flags, bool alpha, bool blended) {
+    if (alpha && (flags & 0x30) == 0x30) flags &= ~0x60000u;  // blended, colour-keyed textures
+    return flags | (uint64_t)alpha << 32 | (uint64_t)blended << 33;
+}
 
 // A face's states: those the renderer drew its material with, with its flags; or, before it has, those
-// it drew another's with, with the same flags and a texture alike (its alpha, and drawn blended or
+// it drew another's with, with matching draw flags and a texture alike (its alpha, and drawn blended or
 // not), with this one's texture
 const FaceState* face_state(const TrackFace& f) {
     const uint64_t key = (uint64_t)f.material << 32 | f.flags;
@@ -379,6 +378,8 @@ const FaceState* face_state(const TrackFace& f) {
     if (auto it = g_guessed_states.find(key); it != g_guessed_states.end()) return &it->second;
     bool alpha, blended;
     const uint64_t picture = material_picture(f.material, f.flags, &alpha, &blended);
+    // Retry a cutout whose texture is still loading. An untextured guess would cast a solid quad.
+    if (!picture && (f.flags & 0x30) == 0x30) return nullptr;
     auto like = g_like_states.find(like_key(f.flags, alpha, blended));
     if (like == g_like_states.end()) return nullptr;
     FaceState st = like->second;
@@ -391,7 +392,7 @@ void track_cast(uint32_t sector) {
     static std::map<std::pair<const FaceState*, bool>, std::vector<TLVert>> by_state;
     for (auto& [k, v] : by_state) v.clear();
     const double* r = g_eye_rows;
-    const double far2 = (double)CASTERS_FAR * CASTERS_FAR;
+    const double far2 = (double)TL_CASTER_RANGE * TL_CASTER_RANGE;
     auto node = [&](uint32_t s) {
         if (s >= g_track.size()) return;
         const TrackNode& t = g_track[s];
@@ -462,18 +463,26 @@ void track_sun() {
     std::printf("SUN: track %d (%s), %s\n", now, name, known ? TRACK_SUNS[now].name : "?");
 }
 
+// The game draws some materials later, including the alpha-tested banner above California's
+// grid. Wait until those polygons have supplied their states before assembling the casters.
+constexpr uint32_t NO_SECTOR = ~0u;
+uint32_t g_cast_sector = NO_SECTOR;
+
 void sectors_drawn(Ctx* c) {
     uint32_t cam = RD32(c->esp + 4);
     if (g_whole_view && cam) {
+        g_cast_sector = NO_SECTOR;
         track_sun();
         for (int i = 0; i < 3; ++i) g_eye[i] = (int32_t)RD32(cam + 4 * i) / 65536.0;
         for (int i = 0; i < 9; ++i) g_eye_rows[i] = (int32_t)RD32(cam + 12 + 4 * i) / 65536.0;
+        float axes[9];
         for (int j = 0; j < 3; ++j)
-            g_axes[j * 3] = (float)-g_eye_rows[j], g_axes[j * 3 + 1] = (float)g_eye_rows[3 + j], g_axes[j * 3 + 2] = (float)-g_eye_rows[6 + j];
-        g_axes_new = true;
+            axes[j * 3] = (float)-g_eye_rows[j], axes[j * 3 + 1] = (float)g_eye_rows[3 + j], axes[j * 3 + 2] = (float)-g_eye_rows[6 + j];
         std::memcpy(&g_lens[0], g_guest + LENS_CX + g_view_delta, 8);
         std::memcpy(&g_lens[1], g_guest + LENS_CY + g_view_delta, 8);
         g_lens[2] = (int32_t)RD32(LENS_F + g_view_delta) / 65536.0;
+        vkp_set_world(axes);
+        vkp_set_lens((float)g_lens[0], (float)g_lens[1], (float)g_lens[2]);
     }
     const bool on = g_shadows && g_whole_view && cam && g_lens[2] > 0;
     if (on) {
@@ -489,9 +498,7 @@ void sectors_drawn(Ctx* c) {
     if (g_world_on) {
         const uint32_t sector = RD32(SECTOR_OF + (RD32(VIEWED_CAR) & 0xff) * SECTOR_CAR);
         if (g_view_frame % TRACK_CHECK_EVERY == 0) track_check();
-        if (sector < g_track.size()) {
-            track_cast(sector);
-        }
+        if (sector < g_track.size()) g_cast_sector = sector;
     }
     g_world_on = false;
     g_object_now = 0;
@@ -947,6 +954,10 @@ uint32_t module_load(Ctx* c, const std::string& path) {
 }
 
 void modules_sun_shadows(bool on) { g_shadows = on; }
+void modules_track_finish(bool present) {
+    if (present && g_shadows && g_cast_sector < g_track.size()) track_cast(g_cast_sector);
+    g_cast_sector = NO_SECTOR;
+}
 bool modules_polygon_car() { return g_polygon.on && g_polygon.car; }
 bool modules_polygon_track() { return g_polygon.on && g_polygon.object && g_track_objects.count(g_polygon.object); }
 void modules_polygon_states(unsigned key, unsigned flags, float aref, uint64_t tex) {

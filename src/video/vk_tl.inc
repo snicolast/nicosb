@@ -46,8 +46,13 @@ static VkPipelineLayout t_layout;
    something stands between them and the sun. The game's light is baked into its vertices' colours
    and has no direction (their brightness and the way the faces turn do not go together in any of
    the seven tracks, test PC, 2026-12-10), so the sun is ours: vkp_set_sun */
-#define T_SHADOW_SIZE 2048   /* each of the two maps, side by side in one image: near the camera, and all the way */
-typedef struct { float shadow[2][16]; float sun[4]; float params[4]; float bias[4]; float sky[4]; float env[4]; } TLSun;   /* tl.vert's and tl.frag's set 1, binding 1 */
+static int t_shadow_size;
+#define T_CASCADES 3   /* side by side, as in tl.frag */
+typedef struct {
+    float shadow[T_CASCADES][16], sun[4], params[4];
+    float cascade[T_CASCADES][4];   /* normal offset, depth bias, blend start and end in metres */
+    float sky[4], env[4];
+} TLSun;   /* tl.vert, shadow.frag and tl.frag, set 1 binding 1 */
 static VkDescriptorSetLayout t_dsl_sun;
 static VkDescriptorPool t_sun_pool;
 static VkDescriptorSet t_sun_set;
@@ -395,7 +400,14 @@ static int t_make_sun(void)
     if (!t_buffer(&t_sun_buf, &t_sun_mem, (void **)&t_sun_ptr, &size, sizeof(TLSun), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) return 0;
     memset(t_sun_ptr, 0, sizeof *t_sun_ptr);
     int w = t_w, h = t_h;                         /* (t_target makes its images t_w x t_h) */
-    t_w = 2 * T_SHADOW_SIZE; t_h = T_SHADOW_SIZE;
+    /* Three 2048 tiles on desktop. Keep the atlas within smaller devices' limits too. */
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(g_phys, &props);
+    uint32_t limit = props.limits.maxImageDimension2D;
+    if (props.limits.maxFramebufferWidth < limit) limit = props.limits.maxFramebufferWidth;
+    if (props.limits.viewportBoundsRange[1] < limit) limit = (uint32_t)props.limits.viewportBoundsRange[1];
+    t_shadow_size = limit >= T_CASCADES * 2048 ? 2048 : (int)(limit / T_CASCADES);
+    t_w = T_CASCADES * t_shadow_size; t_h = t_shadow_size;
     int made = t_target(&t_shadow, VK_FORMAT_D32_SFLOAT, VK_IMAGE_ASPECT_DEPTH_BIT, VK_SAMPLE_COUNT_1_BIT,
                         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     t_w = w; t_h = h;
@@ -440,7 +452,7 @@ static int t_make_sun(void)
     VkFramebufferCreateInfo fci = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
     fci.renderPass = t_shadow_pass;
     fci.attachmentCount = 1; fci.pAttachments = &t_shadow.view;
-    fci.width = 2 * T_SHADOW_SIZE; fci.height = T_SHADOW_SIZE; fci.layers = 1;
+    fci.width = T_CASCADES * t_shadow_size; fci.height = t_shadow_size; fci.layers = 1;
     if (t_vkCreateFramebuffer(g_dev, &fci, NULL, &t_shadow_fb) != VK_SUCCESS) return 0;
     /* the cars' mirror: half floats (what HDR LIGHTING keeps above white too), its mipmaps blurred
        by the card's own blits */
@@ -958,6 +970,15 @@ static int t_is_second(const TLBatch *b)
 {
     return b->flags != TL_CLEAR_Z && !(b->flags & TL_CASTER_ONLY) && (b->key & TL_KEY_ZTEST) && ((b->key >> 11) & 15) == 3;   /* D3DCMP_EQUAL */
 }
+/* The game's chrome is a textured SRCALPHA/INVSRCALPHA pass with depth EQUAL.
+   The car tag is on the underlying polygon. Keep unmatched triangles, glass layers
+   and the scenery's own EQUAL passes (Hollywood). */
+static int t_legacy_chrome(const TLBatch *overlay, const TLBatch *base)
+{
+    return overlay != base && (base->flags & TL_CAR) &&
+           (overlay->flags & TL_TEXTURED) && (overlay->key & TL_KEY_BLEND) &&
+           ((overlay->key >> 1) & 15) == 5 && ((overlay->key >> 5) & 15) == 6;
+}
 /* a triangle's three corners (x, y, rhw as they are), in one order whichever it gives them in */
 static void t_tri_key(const TLFrame *f, unsigned first, unsigned k[9])
 {
@@ -1030,14 +1051,6 @@ static void t_second_passes(const TLFrame *f)
     t_seconds = 1;
 }
 
-/* This frame's sun: TLSun from the game's lens and camera (vkp_set_lens, vkp_set_world), an
-   orthographic view from the sun over what the camera sees up to T_SHADOW_RANGE (Sega Rally 2
-   Native's, R3DRenderer::draw), and whatever stands between that and the sun. 0: no sun this frame.
-   200 m: at 90 the shadows came in too near the camera (Sergi, 2026-12-11, "podemos darle como 200
-   metros o asi?") */
-#define T_SHADOW_RANGE 200.0f
-#define T_SHADOW_NEAR 16.0f
-
 /* What casts a shadow: what has the depth test and is solid, which the game also draws with
    its blending on when it writes the depth (the cars: their paint is blended, alpha 255) */
 static int t_casts(unsigned key)
@@ -1054,6 +1067,7 @@ static int t_sunlit(unsigned key)
     unsigned src = (key >> 1) & 15, dst = (key >> 5) & 15;   /* D3DBLEND */
     return (key & TL_KEY_ZWRITE) || (src == 5 && dst == 6);   /* SRCALPHA, INVSRCALPHA */
 }
+/* Fit orthographic maps to the camera, including the casters towards the sun. */
 static int t_sun_frame(float vw, float vh, float vx0, float vy0)
 {
     if (t_sun_strength <= 0 || !(t_sun_on || t_shadows_on) || t_lens[2] <= 0 || !t_sun_ptr) return 0;
@@ -1074,18 +1088,17 @@ static int t_sun_frame(float vw, float vh, float vx0, float vy0)
     t_sun_ptr->sky[0] = t_sky_light;
     t_sun_ptr->sky[1] = (float)t_hdr_wanted;      /* HDR LIGHTING: a stronger sun (tl.frag) */
     t_sun_ptr->env[0] = (float)t_env_had;         /* the cars' mirror has the world (tl.frag) */
-    t_sun_ptr->params[0] = 1.0f / (float)T_SHADOW_SIZE;
+    t_sun_ptr->params[0] = 1.0f / (float)t_shadow_size;
     t_sun_ptr->params[1] = (float)t_sun_on;      /* SUN: warmer, a little stronger where it falls (tl.frag) */
     t_sun_ptr->params[2] = (float)t_shadows_on;  /* SUN SHADOWS: the maps are drawn and read */
-    t_sun_ptr->params[3] = T_SHADOW_RANGE * 1.25f;   /* casters up to this far */
-    /* two maps: what the camera sees up to T_SHADOW_NEAR, and up to T_SHADOW_RANGE. One map that
-       far has texels of a tenth of the game's unit (about a metre), and the car, 3 in front of the
-       camera, then had a shadow blurred to the size of itself */
-    for (int k = 0; k < 2; ++k) {
+    t_sun_ptr->params[3] = TL_CASTER_RANGE;
+    /* Fit each full frustum from the eye so adjacent maps overlap throughout the blend. */
+    static const float ranges[T_CASCADES][2] = { {13, 20}, {52, 80}, {200, TL_SHADOW_RANGE} };
+    for (int k = 0; k < T_CASCADES; ++k) {
         float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
         for (int zi = 0; zi < 2; ++zi)
             for (int c = 0; c < 4; ++c) {
-                float z = zi ? (k ? T_SHADOW_RANGE : T_SHADOW_NEAR) : 1.0f;
+                float z = zi ? ranges[k][1] : 0.0f;
                 float sx = vx0 + ((c & 1) ? vw : 0.0f), sy = vy0 + ((c & 2) ? vh : 0.0f);
                 float p[3] = { (sx - t_lens[0]) / t_lens[2] * z, -(sy - t_lens[1]) / t_lens[2] * z, -z };
                 float l[3] = { p[0] * X[0] + p[1] * X[1] + p[2] * X[2], p[0] * Y[0] + p[1] * Y[1] + p[2] * Y[2],
@@ -1094,9 +1107,10 @@ static int t_sun_frame(float vw, float vh, float vx0, float vy0)
             }
         /* square, and on whole texels: it does not shimmer as the camera moves */
         float size = hi[0] - lo[0] > hi[1] - lo[1] ? hi[0] - lo[0] : hi[1] - lo[1];
-        float texel = size / (float)T_SHADOW_SIZE;
+        size *= 1.02f;  /* leave room for texel snapping, the normal offset and PCF */
+        float texel = size / (float)t_shadow_size;
         float cx = floorf((lo[0] + hi[0]) * 0.5f / texel) * texel, cy = floorf((lo[1] + hi[1]) * 0.5f / texel) * texel;
-        float zmin = lo[2], zmax = hi[2] + 400.0f, zr = zmax - zmin;   /* (what stands up to 400 nearer the sun) */
+        float zmin = lo[2] - 4.0f, zmax = hi[2] + 400.0f, zr = zmax - zmin;   /* (what stands up to 400 nearer the sun) */
         float *m = t_sun_ptr->shadow[k];        /* column-major: view space to the map (x, y -1..1, z 0..1) */
         for (int i = 0; i < 3; ++i) {
             m[i * 4 + 0] = X[i] * 2.0f / size;
@@ -1108,8 +1122,10 @@ static int t_sun_frame(float vw, float vh, float vx0, float vy0)
         m[13] = -cy * 2.0f / size;
         m[14] = -zmin / zr;
         m[15] = 1;
-        t_sun_ptr->bias[k * 2] = 1.5f * texel;           /* normal offset */
-        t_sun_ptr->bias[k * 2 + 1] = 1.5f * texel / zr;  /* depth bias */
+        t_sun_ptr->cascade[k][0] = 1.5f * texel;
+        t_sun_ptr->cascade[k][1] = 1.5f * texel / zr;
+        t_sun_ptr->cascade[k][2] = ranges[k][0];
+        t_sun_ptr->cascade[k][3] = ranges[k][1];
     }
     return 1;
 }
@@ -1266,8 +1282,13 @@ static void t_occlusion(float vx0, float vy0, float vw, float vh)
     t_post_draw(t_fb_apply, t_apply_pass, t_w, t_h, t_apply_pipe, t_post_sets[5], &ap);
 }
 
-static void t_bloom(int on)
+static void t_bloom(int on, int lit)
 {
+    /* A change from the dark car selection screen to the grid is a cut. Meter the first
+       sunlit frame immediately, then keep the normal adaptation while driving. */
+    static int was_lit;
+    const int grid = lit && !was_lit;
+    was_lit = lit && on;
     if (!t_exposure_made) {                 /* a typical scene's to begin with: exposure 1 */
         t_barrier(t_exposure.img, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkClearColorValue start = { { logf(0.17f), 0.0f, 0.0f, 0.0f } };
@@ -1297,7 +1318,7 @@ static void t_bloom(int on)
     if (dt > 0.25) dt = 0.25;
     t_barrier(t_exposure.img, 0, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     t_bloom_draw(t_fb_exposure, t_exposure_pass, 1, 1, t_measure_pipe, t_post_sets[1], qx, qy, 3.0f,
-                 (float)(1.0 - exp(-dt / 0.6)));
+                 grid ? 1.0f : (float)(1.0 - exp(-dt / 0.6)));
     t_barrier(t_exposure.img, 0, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
@@ -1436,7 +1457,13 @@ void vkp_set_track_sun(float azimuth, float elevation)
 int vkp_sun_now(float out[44])
 {
     if (!t_sun_ptr) return 0;
-    memcpy(out, t_sun_ptr, 44 * sizeof(float));
+    /* Preserve F9's SUN1 record: the nearest and outermost maps and their biases. */
+    memcpy(out, t_sun_ptr->shadow[0], 16 * sizeof(float));
+    memcpy(out + 16, t_sun_ptr->shadow[T_CASCADES - 1], 16 * sizeof(float));
+    memcpy(out + 32, t_sun_ptr->sun, 4 * sizeof(float));
+    memcpy(out + 36, t_sun_ptr->params, 4 * sizeof(float));
+    memcpy(out + 40, t_sun_ptr->cascade[0], 2 * sizeof(float));
+    memcpy(out + 42, t_sun_ptr->cascade[T_CASCADES - 1], 2 * sizeof(float));
     return 1;
 }
 void vkp_set_aniso(int taps) { t_aniso_wanted = taps < 0 ? 0 : taps > 16 ? 16 : taps; }
@@ -1750,7 +1777,7 @@ void vkp_present_tl(const void *frame_ptr, int src_w, int src_h, const unsigned 
         VkRenderPassBeginInfo spb = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
         spb.renderPass = t_shadow_pass;
         spb.framebuffer = t_shadow_fb;
-        spb.renderArea.extent.width = 2 * T_SHADOW_SIZE; spb.renderArea.extent.height = T_SHADOW_SIZE;
+        spb.renderArea.extent.width = T_CASCADES * t_shadow_size; spb.renderArea.extent.height = t_shadow_size;
         spb.clearValueCount = 1;
         spb.pClearValues = &sclear;
         t_vkCmdBeginRenderPass(g_cmd, &spb, VK_SUBPASS_CONTENTS_INLINE);
@@ -1761,9 +1788,9 @@ void vkp_present_tl(const void *frame_ptr, int src_w, int src_h, const unsigned 
         t_vkCmdBindPipeline(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, t_shadow_pipe);
         t_vkCmdBindDescriptorSets(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, t_layout, 1, 1, &t_sun_set, 0, NULL);
         int sbound = -1;
-        for (int k = 0; k < 2; ++k) {
-        VkViewport sv = { (float)(k * T_SHADOW_SIZE), 0.0f, (float)T_SHADOW_SIZE, (float)T_SHADOW_SIZE, 0.0f, 1.0f };
-        VkRect2D sr = { { k * T_SHADOW_SIZE, 0 }, { T_SHADOW_SIZE, T_SHADOW_SIZE } };
+        for (int k = 0; k < T_CASCADES; ++k) {
+        VkViewport sv = { (float)(k * t_shadow_size), 0.0f, (float)t_shadow_size, (float)t_shadow_size, 0.0f, 1.0f };
+        VkRect2D sr = { { k * t_shadow_size, 0 }, { t_shadow_size, t_shadow_size } };
         t_vkCmdSetViewport(g_cmd, 0, 1, &sv);
         t_vkCmdSetScissor(g_cmd, 0, 1, &sr);
         for (int i = 0; i < f->nbatches; ++i) {
@@ -1827,9 +1854,11 @@ void vkp_present_tl(const void *frame_ptr, int src_w, int src_h, const unsigned 
     const int effects = t_hdr_wanted || t_bloom_wanted > 0, sharp = t_sharpen_wanted > 0;
     const int occlusion = t_ao_wanted && t_lens[2] > 0 && t_fb_far && t_fb_ao && t_fb_apply;
     int hud = f->nbatches + 1, took_env = 0;
+    /* Deferred shadow batches follow the HUD, but do not belong to the visible 3D. */
     if ((smooth || effects || occlusion || sharp) && t_fb_post && t_fb_bloom_a && t_fb_bloom_b && t_compose_pipeline())
         for (int i = f->nbatches - 1; i >= 0; --i)
-            if (f->batches[i].flags != TL_CLEAR_Z && (f->batches[i].key & TL_KEY_ZTEST)) { hud = i + 1; break; }
+            if (!(f->batches[i].flags & (TL_CLEAR_Z | TL_CASTER_ONLY)) &&
+                (f->batches[i].key & TL_KEY_ZTEST)) { hud = i + 1; break; }
     t_shown = t_color.img;
     if (!t_color_valid) {                               /* no frame before this one: black under it */
         VkClearAttachment ca = { VK_IMAGE_ASPECT_COLOR_BIT, 0, { { { 0.0f, 0.0f, 0.0f, 1.0f } } } };
@@ -1852,10 +1881,10 @@ void vkp_present_tl(const void *frame_ptr, int src_w, int src_h, const unsigned 
         if (i == hud) {   /* the 3D composed into t_post, and the rest on it */
             t_vkCmdEndRenderPass(g_cmd);
             if (occlusion) t_occlusion(vx0, vy0, vw, vh);
-            if (t_lens[2] > 0) t_env_take(w, h);   /* (a race's 3D, not a menu's 2D page) */
-            took_env = t_lens[2] > 0 && t_env_made;
+            if (lit && t_sun_on) t_env_take(w, h);   /* the selection screen has a lens too */
+            took_env = lit && t_sun_on && t_env_made;
             t_barrier(t_color.img, 0, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            t_bloom(effects);
+            t_bloom(effects, lit);
             t_barrier(t_post.img, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             if (t_post_ms.img)
                 t_barrier(t_post_ms.img, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -1887,6 +1916,8 @@ void vkp_present_tl(const void *frame_ptr, int src_w, int src_h, const unsigned 
         const int runs = t_seconds ? t_run_of[i + 1] - t_run_of[i] : 0;
         for (int r = runs ? t_run_of[i] : -1; r < (runs ? t_run_of[i + 1] : 0); ++r) {
             const TLBatch *first_pass = r < 0 ? b : &f->batches[t_run[r].base];
+            /* Only matched EQUAL runs, and only while the enhanced coat is active. */
+            if (r >= 0 && lit && t_sun_on && t_legacy_chrome(b, first_pass)) continue;
             const int nearer = (first_pass->key & TL_KEY_BLEND) && (first_pass->key & TL_KEY_ZTEST);
             VkPipeline p = t_pipeline(r < 0 ? b->key : b->key | (nearer ? T_KEY_BIASED : T_KEY_FLAT));
             if (!p) continue;

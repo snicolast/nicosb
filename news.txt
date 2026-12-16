@@ -11,6 +11,12 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[3] 2026-12-16
+- Real-time shadows now reach farther down the road and fade in gradually.
+- Fixed a shadow that popped in just after the start in California.
+- Cars now have more subtle reflections with Sun enabled.
+- Fixed tyre marks showing through rear bumpers and exhaust pipes.
+
 [2] 2026-12-16
 - Fixed a startup crash on French AZERTY keyboards. You can keep your usual Windows keyboard layout.
 

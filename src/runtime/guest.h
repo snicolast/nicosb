@@ -144,6 +144,8 @@ float modules_view_wide();
 void modules_view_shape(float aspect, bool hud_43, bool hud_square, float hud_size);
 // SUN SHADOWS on: the track casts from our copy of it (guest_modules.cpp)
 void modules_sun_shadows(bool on);
+// Append the pending sector's shadow geometry after deferred materials, or forget it on clear.
+void modules_track_finish(bool present);
 // ... and the polygon it draws now is the track's: it casts nothing, our copy of the track does
 bool modules_polygon_track();
 bool modules_polygon_car();         // the one the renderer draws is a car's body's (its paint, tl.frag)

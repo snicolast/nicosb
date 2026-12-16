@@ -5,10 +5,10 @@ layout(set = 0, binding = 0) uniform sampler2DArray tex;   // layers: 0 its mipm
 layout(set = 1, binding = 0) uniform sampler2DShadow shadow_map;   // SUN SHADOWS (vk_tl.inc)
 // SUN SHADOWS: the sun's shadow map and this frame's view of it (vk_tl.inc's TLSun)
 layout(set = 1, binding = 1) uniform Sun {
-    mat4 shadow[2];  // view space to each map, near the camera and all the way: x, y -1..1, z 0..1 (nearer the sun the larger)
+    mat4 shadow[3];  // view space to the near, middle and far maps
     vec4 sun;        // towards the sun, in view space; w how much of the light a shadow takes
     vec4 params;     // x 1 / a map's size, w how far casters go
-    vec4 bias;       // each map's normal offset and depth bias (xy the near one's)
+    vec4 cascade[3];  // normal offset, depth bias, blend start and end (metres)
     vec4 sky;        // x how much of what the shade takes the sky gives back, where all of it is seen; y HDR LIGHTING
     vec4 env;        // x 1: world_env has the last frame's 3D (vk_tl.inc's t_env)
 } sunu;
@@ -44,26 +44,25 @@ const uint CAR = 0x80000u;                            // a car's body (guest_mod
 
 // SUN and SUN SHADOWS: what this pixel's colour is multiplied by. A face turned from the sun is in
 // its own shade; with SUN SHADOWS, also what the shadow map has between it and the sun (Sega Rally 2
-// Native's sun_shadow: pushed out along its normal, an even 4x4 filter, fading out at the map's
-// edge). With SUN the light where it falls is warmer and a little stronger, the shade a little cooler
+// Native's sun_shadow: pushed out along its normal, an even 4x4 filter, fading out with
+// distance). With SUN the light where it falls is warmer and a little stronger, the shade a little cooler
 // (SR2's SUN at a clear sky: sun 1, 0.95, 0.86; ambient 0.94, 1, 1.08)
-// How much of the sun one map lets through here (k 0 the near one, 1 the far one), and how near
-// its edge across the sun this pixel is (0 the middle, 1 the edge)
-float sun_map(int k, vec3 n, out float edge)
+// All three maps cover the eye up to their split distance, including the blend region.
+float sun_map(int k, vec3 n)
 {
-    vec4 p = sunu.shadow[k] * vec4(vView + n * (k == 0 ? sunu.bias.x : sunu.bias.z), 1.0);
-    float ref = p.z + (k == 0 ? sunu.bias.y : sunu.bias.w);
-    edge = max(abs(p.x), abs(p.y));
-    if (k == 0 && (edge > 0.97 || p.z < 0.0 || p.z > 1.0)) { edge = 2.0; return 1.0; }
-    if (k == 1) ref = max(ref, 0.0);    // (further from the sun than all its view: past where shadows fade out)
+    vec4 p = sunu.shadow[k] * vec4(vView + n * sunu.cascade[k].x, 1.0);
+    // Keep a clipped receiver away from the atlas border, even for off-view geometry.
+    if (p.z < 0.0 || p.z > 1.0 || any(greaterThan(abs(p.xy), vec2(1.0)))) return 1.0;
+    float ref = p.z + sunu.cascade[k].y;
     vec2 uv = clamp(p.xy * 0.5 + 0.5, 2.0 * sunu.params.x, 1.0 - 2.0 * sunu.params.x);   // (not into the other)
     float sum = 0.0;
     for (int y = 0; y < 4; ++y)
         for (int x = 0; x < 4; ++x) {
             vec2 t = uv + (vec2(x, y) - 1.5) * sunu.params.x;
-            sum += texture(shadow_map, vec3((t.x + float(k)) * 0.5, t.y, ref));
+            sum += texture(shadow_map, vec3((t.x + float(k)) / 3.0, t.y, ref));
         }
-    return sum / 16.0;
+    float edge = max(abs(p.x), abs(p.y));
+    return mix(sum / 16.0, 1.0, smoothstep(0.99, 1.0, edge));
 }
 
 float g_lit = 1.0;   // how much of the sun sun_light let through here (the cars' glint)
@@ -72,27 +71,21 @@ vec3 sun_light(vec3 n)
 {
     float facing = dot(n, sunu.sun.xyz);
     float lit = g_glass ? 1.0 : smoothstep(0.0, 0.2, facing);
-    if (lit > 0.0 && sunu.params.z > 0.5) {
-        // the near map where it has this pixel, else the far one (they lie side by side). Where it
-        // has it: across the sun and also along it. A map is a box along the sun's rays, and what is
-        // further from the sun than all the near map's view is under that box, outside its depths;
-        // with the sun behind the camera that is the ground some way ahead, which then read the
-        // near map below its depth 0 and came out in shade, in a band that went along with the
-        // car (Sergi's F9, California's beach road, 2026-12-10)
-        // Towards the near map's edge the two are blended: a shadow passing from the far map into the
-        // near one sharpened along a line that swept over it as the car went on (Sergi, 2026-12-11)
-        float edge, far_edge, near = sun_map(0, n, edge), blend = smoothstep(0.7, 0.97, edge);
-        float through = near;
-        if (blend > 0.0) {
-            float far = mix(sun_map(1, n, far_edge), 1.0, smoothstep(0.9, 1.0, far_edge));
-            through = mix(near, far, blend);
+    float distance_m = length(vView);
+    vec2 last = sunu.cascade[2].zw;
+    if (lit > 0.0 && sunu.params.z > 0.5 && distance_m < last.y) {
+        // Choose by camera distance, independent of the sun angle. Only sample twice in overlaps.
+        int k = distance_m < sunu.cascade[0].w ? 0 : (distance_m < sunu.cascade[1].w ? 1 : 2);
+        float through = sun_map(k, n);
+        if (k < 2 && distance_m > sunu.cascade[k].z) {
+            float blend = smoothstep(sunu.cascade[k].z, sunu.cascade[k].w, distance_m);
+            through = mix(through, sun_map(k + 1, n), blend);
         }
         lit *= through;
     }
-    // nothing of ours beyond where things cast (sunu.params.w): the sky and the far backdrops are
-    // polygons with the depth test too, turned every way, and came out in dark panels (Sergi's
-    // New York, 2026-12-10)
-    float far = smoothstep(0.8, 1.0, length(vView) / sunu.params.w);
+    // Fade back to the baked colours before the caster cutoff. Keep SUN alone at its old range.
+    float far = sunu.params.z > 0.5 ? smoothstep(last.x, last.y, distance_m)
+                                    : smoothstep(200.0, 250.0, distance_m);
     g_lit = mix(lit, 1.0, far);
     vec3 sun = sunu.params.y > 0.5 ? vec3(1.08, 1.03, 0.93) : vec3(1.0);
     // (with HDR LIGHTING stronger: what it lights brighter than white rolls off towards it, compose.frag,
@@ -109,11 +102,6 @@ vec3 sun_light(vec3 n)
     return mix(mix(shade, sun, lit), vec3(1.0), far);
 }
 
-// The cars' paint (not in the original), as Sega Rally 2 Native's clear coat: the sky and the ground
-// mirrored on it, more at grazing angles (Fresnel), and the sun as a broad sheen. The game's cars had
-// only their colours, lit or not, and looked flat beside the lit scenery (Sergi, 2026-12-11: "en SR2
-// le dimos mas reflejos de base a los coches"). Speed Busters' are road cars, not dusty rally cars:
-// glossier than SR2's satin paint. n: the face's normal, towards the camera
 // What a car's paint mirrors in the direction r, from the world itself: the last frame's 3D (not in
 // the original; Sega Rally 2 Native mirrors its world by ray tracing). The paint mirrored a sky and a
 // road of our own, the same everywhere, and the cars looked too clean, as if pasted on the track
@@ -180,10 +168,10 @@ vec3 clear_coat(vec3 c, vec3 n)
     vec3 eye = normalize(-vView);
     vec3 up = normalize(pc.up.xyz + vec3(0.0, 1e-6, 0.0));
     float ndv = clamp(dot(n, eye), 0.0, 1.0);
-    // Not showroom cars (Sega Rally 2 Native's): dustier low down and on the sides, where the wheels
-    // throw the dirt, than on the roof and the bonnet
-    float clean = 1.0 - 0.7 * g_dust;
-    float fres = (0.1 + (0.6 - 0.1) * pow(1.0 - ndv, 5.0)) * clean;
+    // A thin dielectric clear coat. Limit grazing reflections on these low-poly silhouettes:
+    // smooth normals span whole panels and an unrestricted Fresnel rim wraps the entire car.
+    float clean = 1.0 - g_dust * 0.78;
+    float fres = (0.045 + 0.175 * pow(1.0 - ndv, 4.0)) * clean;
     vec3 r = reflect(-eye, n);
     float h = dot(r, up);
     // a pale horizon going up into a blue sky; below, the grey road, as bright as it is. With the
@@ -191,18 +179,30 @@ vec3 clear_coat(vec3 c, vec3 n)
     // Louisiana's dusky forest was out of place
     vec3 horizon = vec3(0.88, 0.90, 0.94), zenith = vec3(0.38, 0.55, 0.86);
     if ((pc.flags & FOG) != 0u) horizon = pc.fog.rgb, zenith = pc.fog.rgb * vec3(0.55, 0.7, 1.0);
-    // All of it soft: the cars are a few hundred points each, and a sharp horizon or a small sun
-    // traced the edges of their triangles across the paint (Sergi, 2026-12-11)
+    // Keep the fallback horizon soft on the low-poly panels.
     vec3 sky = mix(horizon, zenith, smoothstep(0.0, 0.9, h));
     vec3 env = mix(vec3(0.30, 0.29, 0.27), sky, smoothstep(-0.35, 0.35, h));
     if (sunu.env.x > 0.5) {
-        vec3 world = world_reflection(r, up, 1.5);
+        vec3 world = world_reflection(r, up, 0.9 + 1.8 * g_dust);
         if (world.r >= 0.0) env = world;
     }
-    c = mix(c, env * 0.9, fres);
-    // the sun's sheen, where the sun falls (in the shade a little of it stays, the sky's)
-    float sheen = pow(max(dot(r, sunu.sun.xyz), 0.0), 30.0) * 0.8 + pow(max(dot(r, sunu.sun.xyz), 0.0), 8.0) * 0.1;
-    return c + vec3(1.0, 0.97, 0.9) * sheen * mix(0.15, 1.0, g_lit);
+    // Keep bright scenery from bleaching the paint. The environment supplies the sky in shade.
+    float peak = max(env.r, max(env.g, env.b));
+    env /= 1.0 + max(peak - 0.85, 0.0);
+    c = mix(c, env, fres * mix(0.65, 1.0, g_lit));
+
+    // GGX distribution relative to its peak, with bounded intensity in the game's colour space.
+    // Dust broadens the glint and cuts its strength. Only direct light produces a sun glint.
+    vec3 l = sunu.sun.xyz;
+    float ndl = max(dot(n, l), 0.0);
+    vec3 halfSum = eye + l;
+    float ndh = clamp(dot(n, halfSum) * inversesqrt(max(dot(halfSum, halfSum), 1e-6)), 0.0, 1.0);
+    float roughness = mix(0.27, 0.48, g_dust);
+    float a2 = roughness * roughness;
+    a2 *= a2;
+    float spec = a2 / (1.0 + (a2 - 1.0) * ndh * ndh);
+    float glint = 0.50 * spec * spec * clean * g_lit * smoothstep(0.0, 0.35, ndl);
+    return c + vec3(1.0, 0.97, 0.90) * glint;
 }
 
 // How far away the texture is for key_coverage, as a mipmap level. With the anisotropic filter
