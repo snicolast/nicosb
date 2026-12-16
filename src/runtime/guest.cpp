@@ -361,20 +361,43 @@ bool thread_set_up(GuestThread* t, std::string* err) {
     return true;
 }
 
+}  // namespace
+
+void guest_describe_fault(EXCEPTION_POINTERS* ep, char* out, size_t cap) {
+    const EXCEPTION_RECORD* r = ep->ExceptionRecord;
+    uint64_t a = r->ExceptionInformation[1];
+    uint64_t g = (uint64_t)(uintptr_t)g_guest;
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && g && a >= g && a < g + (1ull << 32)) {
+        const Ctx* c = t_thread ? &t_thread->ctx : nullptr;
+        std::snprintf(out, cap, "the guest %s 0x%08x, which is not mapped (esp %08x, last returned to %08x)",
+                      r->ExceptionInformation[0] ? "wrote to" : "read", (unsigned)(a - g), c ? c->esp : 0, c ? c->eip : 0);
+        return;
+    }
+    // Ours (or a driver's): the module and the offset in it, which a build's map file names
+    HMODULE m = nullptr;
+    char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)r->ExceptionAddress, &m) && m) {
+        GetModuleFileNameA(m, name, sizeof name);
+        if (const char* slash = std::strrchr(name, '\\')) std::memmove(name, slash + 1, std::strlen(slash));
+    }
+    uintptr_t off = (uintptr_t)r->ExceptionAddress - (uintptr_t)m;
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION)
+        std::snprintf(out, cap, "access violation at %s+0x%llx (%s host address %p)", name, (unsigned long long)off,
+                      r->ExceptionInformation[0] ? "writing" : "reading", (void*)(uintptr_t)a);
+    else
+        std::snprintf(out, cap, "exception 0x%08lx at %s+0x%llx", (unsigned long)r->ExceptionCode, name,
+                      (unsigned long long)off);
+}
+
+namespace {
+
 #if defined(_MSC_VER)
 // A fault in the guest's code (a read or write outside what is committed):
 // reported with the guest address, not as a crash of ours
 int fault_filter(EXCEPTION_POINTERS* ep, char* out, size_t cap) {
-    const EXCEPTION_RECORD* r = ep->ExceptionRecord;
-    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
-    uint64_t a = r->ExceptionInformation[1];
-    uint64_t g = (uint64_t)(uintptr_t)g_guest;
-    const Ctx* c = &t_thread->ctx;
-    if (a >= g && a < g + (1ull << 32))
-        std::snprintf(out, cap, "the guest %s 0x%08x, which is not mapped (esp %08x, last returned to %08x)",
-                      r->ExceptionInformation[0] ? "wrote to" : "read", (unsigned)(a - g), c->esp, c->eip);
-    else
-        std::snprintf(out, cap, "access violation at host address %p", (void*)(uintptr_t)a);
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    guest_describe_fault(ep, out, cap);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 #endif
