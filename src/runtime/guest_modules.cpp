@@ -529,7 +529,13 @@ void sectors_drawn(Ctx* c) {
 // either side of a band's edge crossed (Sergi 2026-12-06). So the calls are only noted while the
 // frame is drawn and placed when it is done (modules_hud_place): a frame with a picture drawn
 // across most of it (more than 0.6 of it: no piece of the race's HUD is) is a table, and it is
-// placed whole, as the middle third, made narrow as the band and never made larger
+// placed whole, as the middle third, made narrow as the band and never made larger. After a race
+// of a championship the tables are three panels side by side (RACE RANKING and CHAMPIONSHIP
+// RANKING on the left, the race's prices and times on the right, 2560x1440 16:9, Sergi
+// 2026-12-19), none across 0.6 of the frame, and each string of their letters went with its own
+// third, off its panel: a panel, a picture more than 0.35 of the frame across and 0.15 of the band
+// high (there, of a frame 1280 across: 640 by 146; the race's HUD has nothing as wide and
+// high), makes a table too
 constexpr uint32_t HUD_FN[3] = {0x1000a8e0, 0x1000ac00, 0x1000b180};
 RecompFn g_hud[3];
 struct HudCall { int first, count; float anchor, k, dx, size, anchor_y; };
@@ -550,7 +556,7 @@ template <int I> void hud_out(Ctx* c) {
         lo = std::min(lo, v.x), hi = std::max(hi, v.x), top = std::min(top, v.y), low = std::max(low, v.y);
     }
     float mid = (lo + hi) * 0.5f;
-    if (hi - lo > frame * 0.6f) g_hud_table = true;
+    if (hi - lo > frame * 0.6f || (hi - lo > frame * 0.35f && low - top > (g_hud_bottom - g_hud_top) * 0.15f)) g_hud_table = true;
     g_hud_table_k = k, g_hud_table_dx = (across - frame) * 0.5f;
     float dx = mid < frame / 3 ? (across - hud) * 0.5f : mid > frame * 2 / 3 ? (across + hud) * 0.5f - frame : (across - frame) * 0.5f;
     float anchor = mid < frame / 3 ? 0 : mid > frame * 2 / 3 ? frame : frame / 2;
