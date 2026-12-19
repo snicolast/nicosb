@@ -52,6 +52,23 @@ class Unsupported(Exception):
     pass
 
 
+# Bytes of the game's code changed before it is translated: mistakes of the original that
+# show on screen, each with what was there (checked: another build of the game is left as it is)
+FIXES = {
+    # FUN_00474ea0 draws, after the sectors, the objects a car can knock down (the list at
+    # [0x66cc54], 0x118 bytes each). It leaves out those over 175 m from the camera, but
+    # the squared distance, metres 16.16 in an int32, turns negative from 181.02 m (32768
+    # m^2), and then counts as near. So they were drawn far away, went missing from 181 to
+    # 175 m and came back: California's four little yellow and black turn signs in front
+    # of the yellow studio building at the end of the street blinked as the car came on
+    # (Sergi, 2026-12-19, the same before any of our options). Again from 310 to 313 m,
+    # 402 to 405 m and so on, on every track. Without the limit (its jge made two nops)
+    # they are drawn at any distance, as the original already drew them past 181 m; the
+    # view's test (FUN_0044afa0) still leaves out what is not in sight.
+    ("SpeedBusters.exe", 0x00474f72): (b"\x7d\x16", b"\x90\x90"),
+}
+
+
 class Image:
     def __init__(self, path):
         self.data = open(path, "rb").read()
@@ -83,12 +100,29 @@ class Image:
                 o += bsize
 
         self.entry_point = self.base + struct.unpack_from("<I", d, opt + 16)[0]
+        self.fix(os.path.basename(path))
         rva, size = struct.unpack_from("<II", d, opt + 96)
         self.exports = []                      # their addresses; a DLL's may be data too
         if rva and size:
             nfuncs, _, funcs = struct.unpack_from("<III", self.bytes_at(self.base + rva, 40), 20)
             self.exports = [self.base + v for v in struct.unpack(
                 "<%dI" % nfuncs, self.bytes_at(self.base + funcs, 4 * nfuncs)) if v]
+
+    def fix(self, module):
+        data = None
+        for (name, va), (was, now) in FIXES.items():
+            if name.lower() != module.lower():
+                continue
+            for start, size, raw, rsize in self.secs:
+                if start <= va < start + size and va - start + len(was) <= rsize:
+                    o = raw + va - start
+                    if self.data[o:o + len(was)] == was:
+                        data = data or bytearray(self.data)
+                        data[o:o + len(now)] = now
+                    else:
+                        print("%s %08x: not the expected bytes, left as it is" % (name, va))
+        if data:
+            self.data = bytes(data)
 
     def bytes_at(self, va, n):
         for start, size, raw, rsize in self.secs:
