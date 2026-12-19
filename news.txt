@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[5] 2026-12-19
+- Fixed the results tables after a championship race in widescreen: times and names line up with their panels again.
+
 [4] 2026-12-17
 - If Nico SB can't start or stops unexpectedly, it now tells you why in a message.
 - Every start writes save\log.txt in the Nico SB folder. Please attach it to bug reports.
