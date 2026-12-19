@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[6] 2026-12-19
+- Fixed small roadside signs and objects that vanished for a moment as you approached them, like the turn signs at the end of the studio street in California. This also happened in the 1998 original.
+
 [5] 2026-12-19
 - Fixed the results tables after a championship race in widescreen: times and names line up with their panels again.
 
