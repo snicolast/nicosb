@@ -1,5 +1,5 @@
-// The player's own bests, which the game keeps for each track in PlayerData/records/<track>/<name>.rcd
-// (menu "records"): the ones from before our records (stats.h) are there too.
+// The player's own bests, which the game keeps for each track in PlayerData/records/<track>/<name>.rcd:
+// the ones from before our records (stats.h) are there too.
 #pragma once
 #include <string>
 #include <vector>
