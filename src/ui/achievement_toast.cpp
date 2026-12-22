@@ -203,14 +203,14 @@ bool AchievementToast::draw(int w, int h, double now, std::vector<uint32_t>& out
     const float u = std::min(h / 1080.0f, w / 1440.0f);
     auto U = [&](float v) { return int(v * u + 0.5f); };
     // One size for all of them, so that its image on the GPU is made once
-    w_ = std::clamp(U(900), 1, w), h_ = std::clamp(U(240), 1, h);
+    w_ = std::clamp(U(900), 1, w), h_ = std::clamp(U(above_ + 192), 1, h);
     out.assign(size_t(w_) * h_, 0);
     px_ = out.data();
     pic_w = w_, pic_h = h_;
     const Notice& n = queue_.front();
     int title_px = U(46), text_px = U(28), label_px = U(22);
     int inner = std::max({mask(TITLE, title_px, n.name).text_w, mask(TEXT, text_px, n.text).text_w, U(300)});
-    int rest_x1 = w_ - U(40), pw = inner + U(56), y1 = h_ - U(48), y0 = y1 - U(170);
+    int rest_x1 = w_ - U(40), pw = inner + U(56), y1 = h_ - U(above_), y0 = y1 - U(170);
     // Off screen to the right -> resting place -> off screen again
     double off = 0;
     if (t < SLIDE_IN) off = 1 - ease_out_back(t / SLIDE_IN);

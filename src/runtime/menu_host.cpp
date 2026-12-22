@@ -657,6 +657,7 @@ void menu_notice() {
     RECT c = {};
     GetClientRect(window_handle(), &c);
     if (c.right <= 0 || c.bottom <= 0) return;
+    toast.set_above(35 + 190 * FrontendSettings::HUD_SIZES[std::clamp(g_ui.settings.hud_size, 0, 3)] / FrontendSettings::HUD_SIZES[1]);
     toast.set_volume((float)g_volume / 10.0f);
     if (toast.draw(c.right, c.bottom, qpc_seconds(), px, w, h)) vkp_ui_notice(w ? px.data() : nullptr, w, h);
     shown = toast.showing();

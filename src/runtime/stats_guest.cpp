@@ -48,7 +48,7 @@ bool typed(const W& w) { return !memcmp(g_guest + TYPED, g_guest + w.word, w.len
 constexpr int RADAR_LIMITS[STAT_TRACKS][STAT_RADARS] = {{220, 220, 260}, {250, 210, 210}, {260, 280, 200}, {210, 200, 245},
                                                         {275, 260, 215}, {260, 225, 230}, {}};
 
-int64_t ms_of(uint32_t t) { return (int64_t)(int32_t)t * 1000 / 65536; }
+int64_t ms_of(uint32_t t) { return ((int64_t)(int32_t)t * 1000 + 0x8000) >> 16; }     // (rounded, as the game shows them)
 
 // By the name of its folder: the first three letters are enough
 int track_now() {
@@ -89,7 +89,8 @@ RaceState race_now() {
     r.cars = RD8(CARS), r.position = (int)RD32(PLACE + at);
     r.out = RD32(OUT) != 0;
     r.finished = RD32(FINISHED) == 1 && RD32(CROSSED + at) == 1;
-    r.clock = ms_of(RD32(CLOCK));
+    // (it runs during the countdown and goes back to 0 at the start line, the first lap: 0 until then)
+    r.clock = (int32_t)RD32(r.mode == RaceState::TIME_ATTACK ? CLOSED : LAPS + at) < 0 ? 0 : ms_of(RD32(CLOCK));
     if (r.mode == RaceState::TIME_ATTACK) {
         r.laps = std::max(0, (int)RD32(CLOSED));
         r.last_lap = std::max<int64_t>(0, ms_of(RD32(LAST_LAP)));

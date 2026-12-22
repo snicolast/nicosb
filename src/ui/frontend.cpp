@@ -869,10 +869,10 @@ std::wstring grouped(int64_t v) {   // 12,345
     return r;
 }
 
-std::wstring race_time(int64_t ms) {   // 1:26.59, as the game shows its times
+std::wstring race_time(int64_t ms) {   // 1:26.591, to the thousandth as the game shows its times
     if (ms <= 0) return L"-";
     wchar_t b[32];
-    swprintf(b, 32, L"%lld:%02lld.%02lld", (long long)(ms / 60000), (long long)(ms / 1000 % 60), (long long)(ms / 10 % 100));
+    swprintf(b, 32, L"%lld:%02lld.%03lld", (long long)(ms / 60000), (long long)(ms / 1000 % 60), (long long)(ms % 1000));
     return b;
 }
 

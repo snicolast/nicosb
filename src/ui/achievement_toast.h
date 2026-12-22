@@ -24,6 +24,8 @@ public:
     void push(const std::wstring& name, const std::wstring& text) { queue_.push_back({name, text}); }
     bool showing() const { return !queue_.empty(); }
     void set_volume(float v) { volume_ = v; }   // 0..1, 0: no chime
+    // How far from the window's bottom it stands, in pixels of a 1080 high one: over the speedometer
+    void set_above(float y) { above_ = y; }
     // The picture for a window w x h: true when it changed. pic_w x pic_h of premultiplied BGRA, for
     // the window's bottom right corner; 0 x 0 when nothing is shown. `now` in seconds: a gap in the
     // calls (our pause) stops the notice's clock
@@ -47,7 +49,7 @@ private:
     double shown_at_ = -1, last_ = -1;   // when the front notice appeared; the last draw
     bool drawn_ = false;                 // the last picture has a panel...
     int win_w_ = 0, win_h_ = 0;          // ... in a window of this size
-    float volume_ = 1;
+    float volume_ = 1, above_ = 48;
     std::vector<uint8_t> wav_;           // the chime, played from memory
 
     std::vector<HANDLE> font_handles_;

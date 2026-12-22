@@ -77,7 +77,7 @@ bool record_read(const std::string& plain, Stats::Track* t) {
     auto ms = [&](size_t at) {
         int32_t v;
         memcpy(&v, plain.data() + at, 4);
-        return v > 0 && v < 3600 * 65536 / 2 ? (int64_t)v * 1000 / 65536 : 0;   // (over half an hour: none)
+        return v > 0 && v < 3600 * 65536 / 2 ? ((int64_t)v * 1000 + 0x8000) >> 16 : 0;   // (over half an hour: none)
     };
     auto best = [](int64_t& b, int64_t v) {
         if (v && (!b || v < b)) b = v;
