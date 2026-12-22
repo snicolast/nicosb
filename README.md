@@ -34,6 +34,8 @@
 - **Gamepads and steering wheels**, plugged in at any time: vibration with the ground under the
   wheels, trigger rumble on Xbox One / Series pads, and the game's own force feedback on a wheel.
 - **New menus** over the game at any time, and championships saved after each race.
+- **Achievements and records**: 27 achievements, from finishing a race to busting all 18 radars, with a
+  notice as you get them; RECORDS in the main menu has them with your totals and your best laps.
 - **ENHANCED EDITION or 1998 ORIGINAL**: the new menus and graphics, or the game as it was, with its
   own main menu.
 

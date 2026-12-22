@@ -31,6 +31,10 @@ bool menu_hides(bool main_page);
 // menu when the game is at its own
 void menu_poll();
 
+// The game is about to show a picture (d3d_present, with the video's lock): the notice of a new
+// achievement over it
+void menu_notice();
+
 // The controllers' thread (InputsHost)
 bool menu_on();                     // the menus have the controls, or LOADING is shown
 void menu_pad_key(PadKey key);

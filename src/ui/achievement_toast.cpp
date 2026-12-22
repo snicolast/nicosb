@@ -1,0 +1,236 @@
+#include "achievement_toast.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include <mmsystem.h>
+
+#include "ui_draw.h"
+
+namespace {
+
+// The menus' colours (frontend.cpp): the name in the police gold, the edges in the patrol car's red
+constexpr uint32_t GOLD_TOP = 0xFFF06A, GOLD_BOTTOM = 0xF5C400;
+constexpr uint32_t PALE_TOP = 0xEAF2FF, PALE_BOTTOM = 0xAFC2DA, RED = 0xE0322A;
+constexpr double SHOW_SECONDS = 5, SLIDE_IN = 0.5, SLIDE_OUT = 0.4;
+constexpr double SHINE_AT = 0.4, SHINE_TIME = 0.55;   // a light sweep once it has landed
+
+const wchar_t* const FACES[2] = {L"Saira ExtraCondensed ExCond", L"Barlow Condensed"};
+
+using ui_draw::mix, ui_draw::over, ui_draw::read_file;
+
+// Slide curves: overshoot a little on the way in, take a run up on the way out
+double ease_out_back(double t) {
+    const double c = 1.9;
+    t -= 1;
+    return 1 + (c + 1) * t * t * t + c * t * t;
+}
+double ease_in_back(double t) {
+    const double c = 1.7;
+    return (c + 1) * t * t * t - c * t * t;
+}
+
+// The chime: a quick rising arpeggio (C6 E6 G6) into a ringing C7, sines with
+// a little third harmonic for an arcade edge, as a 16 bit mono WAV
+std::vector<uint8_t> make_chime(float gain) {
+    const int RATE = 44100;
+    struct Note { double at, freq, decay, level; };
+    static const Note NOTES[] = {{0.000, 1046.5, 0.10, 0.55}, {0.065, 1318.5, 0.10, 0.55},
+                                 {0.130, 1568.0, 0.12, 0.55}, {0.195, 2093.0, 0.38, 0.80},
+                                 {0.195, 3136.0, 0.20, 0.18}};
+    const int n = int(RATE * 0.95);
+    std::vector<float> mixbuf(size_t(n), 0.0f);
+    for (const Note& note : NOTES) {
+        int start = int(note.at * RATE);
+        for (int i = start; i < n; i++) {
+            double t = double(i - start) / RATE;
+            double env = std::min(1.0, t / 0.004) * std::exp(-t / note.decay);
+            if (env < 1e-4 && t > 0.01) break;
+            double ph = 2 * 3.14159265358979 * note.freq * t;
+            mixbuf[size_t(i)] += float(note.level * env * (std::sin(ph) + 0.22 * std::sin(3 * ph)));
+        }
+    }
+    std::vector<uint8_t> wav(44 + size_t(n) * 2);
+    auto put32 = [&](size_t at, uint32_t v) { memcpy(&wav[at], &v, 4); };
+    auto put16 = [&](size_t at, uint16_t v) { memcpy(&wav[at], &v, 2); };
+    memcpy(&wav[0], "RIFF", 4);
+    put32(4, uint32_t(wav.size() - 8));
+    memcpy(&wav[8], "WAVEfmt ", 8);
+    put32(16, 16);
+    put16(20, 1);   // PCM
+    put16(22, 1);   // mono
+    put32(24, RATE);
+    put32(28, RATE * 2);
+    put16(32, 2);
+    put16(34, 16);
+    memcpy(&wav[36], "data", 4);
+    put32(40, uint32_t(n * 2));
+    for (int i = 0; i < n; i++) {
+        float v = std::clamp(mixbuf[size_t(i)] * gain, -1.0f, 1.0f);
+        put16(44 + size_t(i) * 2, uint16_t(int16_t(v * 32767.0f)));
+    }
+    return wav;
+}
+
+}  // namespace
+
+bool AchievementToast::init(const std::wstring& font_dir) {
+    static const wchar_t* const FILES[2] = {L"SairaExtraCondensed-Bold.ttf", L"BarlowCondensed-Bold.ttf"};
+    for (const wchar_t* name : FILES) {
+        font_data_.push_back(read_file(font_dir + name));
+        auto& data = font_data_.back();
+        DWORD count = 0;
+        HANDLE h = data.empty() ? nullptr : AddFontMemResourceEx(data.data(), DWORD(data.size()), nullptr, &count);
+        if (h) font_handles_.push_back(h);
+    }
+    dc_ = CreateCompatibleDC(nullptr);
+    return dc_ != nullptr;
+}
+
+void AchievementToast::shutdown() {
+    for (auto& [k, f] : fonts_) DeleteObject(f);
+    fonts_.clear();
+    for (HANDLE h : font_handles_) RemoveFontMemResourceEx(h);
+    font_handles_.clear();
+    if (dc_) DeleteDC(dc_);
+    dc_ = nullptr;
+    if (!wav_.empty()) PlaySoundW(nullptr, nullptr, 0);
+    wav_.clear();
+}
+
+void AchievementToast::chime() {
+    if (volume_ <= 0) return;
+    PlaySoundW(nullptr, nullptr, 0);   // the buffer is about to change
+    wav_ = make_chime(0.3f * std::min(volume_, 1.0f));
+    PlaySoundW(reinterpret_cast<LPCWSTR>(wav_.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+}
+
+HFONT AchievementToast::font(Family f, int px) {
+    auto key = std::make_pair(int(f), px);
+    auto it = fonts_.find(key);
+    if (it != fonts_.end()) return it->second;
+    const wchar_t* face = f == TITLE ? FACES[0] : FACES[1];
+    HFONT h = CreateFontW(-px, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                          DEFAULT_CHARSET, OUT_TT_ONLY_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH,
+                          face);
+    fonts_[key] = h;
+    return h;
+}
+
+const AchievementToast::Mask& AchievementToast::mask(Family f, int px, const std::wstring& s) {
+    std::wstring key = std::to_wstring(int(f)) + L"|" + std::to_wstring(px) + L"|" + s;
+    auto it = masks_.find(key);
+    if (it != masks_.end()) return it->second;
+    if (masks_.size() > 100) masks_.clear();
+    Mask& m = masks_[key];
+    m.pad = 2 + px / 6;
+    ui_draw::TextRaster t = ui_draw::rasterise_text(dc_, font(f, px), s, m.pad);
+    m.text_w = t.text_w;
+    m.ascent = t.tm.tmAscent;
+    m.w = t.w;
+    m.h = t.h;
+    m.a = std::move(t.a);
+    return m;
+}
+
+void AchievementToast::fill(int x0, int y0, int x1, int y1, uint32_t rgb, float alpha) {
+    x0 = std::max(x0, 0), y0 = std::max(y0, 0), x1 = std::min(x1, w_), y1 = std::min(y1, h_);
+    int a = int(std::clamp(alpha, 0.0f, 1.0f) * 256.0f + 0.5f);
+    for (int y = y0; y < y1; y++) {
+        uint32_t* row = px_ + size_t(y) * w_;
+        for (int x = x0; x < x1; x++) row[x] = over(row[x], rgb, a);
+    }
+}
+
+void AchievementToast::text(Family f, int px, const std::wstring& s, int x, int y, uint32_t top, uint32_t bottom, float alpha) {
+    const Mask& m = mask(f, px, s);
+    int x0 = x - m.pad;
+    int y0 = y - m.pad;
+    auto put = [&](int x, int y, uint32_t rgb, float a) {
+        if (x < 0 || y < 0 || x >= w_ || y >= h_ || a <= 0) return;
+        uint32_t& d = px_[size_t(y) * w_ + x];
+        d = over(d, rgb, int(std::min(a, 1.0f) * 256.0f + 0.5f));
+    };
+    int sh = std::max(1, px / 18);   // drop shadow
+    for (int j = 0; j < m.h; j++)
+        for (int i = 0; i < m.w; i++)
+            if (uint8_t c = m.a[size_t(j) * m.w + i]) put(x0 + i + sh, y0 + j + sh, 0x000000, c / 255.0f * 0.8f * alpha);
+    for (int j = 0; j < m.h; j++) {
+        uint32_t row = mix(top, bottom, std::clamp(float(j - m.pad) / float(std::max(1, m.ascent)), 0.0f, 1.0f));
+        for (int i = 0; i < m.w; i++)
+            if (uint8_t c = m.a[size_t(j) * m.w + i]) put(x0 + i, y0 + j, row, c / 255.0f * alpha);
+    }
+}
+
+// A soft diagonal band of light crossing the panel, pos 0..1 from left to right
+void AchievementToast::shine(int x0, int y0, int x1, int y1, float pos) {
+    int band = std::max(8, (y1 - y0) / 2), slant = (y1 - y0) / 2;
+    float centre = x0 - band - slant + pos * float(x1 - x0 + 2 * band + 2 * slant);
+    for (int y = std::max(y0, 0); y < std::min(y1, h_); y++) {
+        uint32_t* row = px_ + size_t(y) * w_;
+        float c = centre + float(y1 - y) * slant / float(y1 - y0);
+        for (int x = std::max(x0, int(c) - band); x < std::min({x1, int(c) + band + 1, w_}); x++) {
+            float d = 1.0f - std::fabs(float(x) - c) / band;
+            if (d > 0) row[x] = over(row[x], 0xFFF6D8, int(d * d * 0.28f * 256.0f));
+        }
+    }
+}
+
+bool AchievementToast::draw(int w, int h, double now, std::vector<uint32_t>& out, int& pic_w, int& pic_h) {
+    if (shown_at_ >= 0 && now - last_ > 0.5) shown_at_ += now - last_;
+    last_ = now;
+    if (shown_at_ >= 0 && now - shown_at_ > SHOW_SECONDS) {   // the next one
+        queue_.pop_front();
+        shown_at_ = -1;
+    }
+    if (queue_.empty()) {
+        pic_w = pic_h = 0;
+        const bool was = drawn_;
+        drawn_ = false;
+        return was;
+    }
+    if (shown_at_ < 0) {
+        shown_at_ = now;
+        chime();
+    }
+    const double t = now - shown_at_;
+    const bool moving = t < SHINE_AT + SHINE_TIME || t > SHOW_SECONDS - SLIDE_OUT;
+    if (!moving && drawn_ && w == win_w_ && h == win_h_) return false;   // resting in its corner: nothing to do
+    win_w_ = w, win_h_ = h;
+
+    const float u = std::min(h / 1080.0f, w / 1440.0f);
+    auto U = [&](float v) { return int(v * u + 0.5f); };
+    // One size for all of them, so that its image on the GPU is made once
+    w_ = std::clamp(U(900), 1, w), h_ = std::clamp(U(240), 1, h);
+    out.assign(size_t(w_) * h_, 0);
+    px_ = out.data();
+    pic_w = w_, pic_h = h_;
+    const Notice& n = queue_.front();
+    int title_px = U(46), text_px = U(28), label_px = U(22);
+    int inner = std::max({mask(TITLE, title_px, n.name).text_w, mask(TEXT, text_px, n.text).text_w, U(300)});
+    int rest_x1 = w_ - U(40), pw = inner + U(56), y1 = h_ - U(48), y0 = y1 - U(170);
+    // Off screen to the right -> resting place -> off screen again
+    double off = 0;
+    if (t < SLIDE_IN) off = 1 - ease_out_back(t / SLIDE_IN);
+    else if (t > SHOW_SECONDS - SLIDE_OUT) off = ease_in_back(std::min(1.0, (t - (SHOW_SECONDS - SLIDE_OUT)) / SLIDE_OUT));
+    int x1 = rest_x1 + int(off * (pw + U(40) + U(20))), x0 = x1 - pw;
+    float alpha = float(std::clamp(t / 0.12, 0.0, 1.0));
+    fill(x0, y0, x1, y1, 0x040914, 0.88f * alpha);
+    int th = std::max(1, U(3));
+    fill(x0, y0, x1, y0 + th, RED, 0.85f * alpha);
+    fill(x0, y1 - th, x1, y1, RED, 0.85f * alpha);
+    fill(x0, y0, x0 + th, y1, RED, 0.35f * alpha);
+    fill(x1 - th, y0, x1, y1, RED, 0.35f * alpha);
+    // The accent bar on the left edge flashes white as it lands
+    float flash = float(std::clamp(1.0 - std::fabs(t - SLIDE_IN * 0.7) / 0.25, 0.0, 1.0));
+    fill(x0, y0, x0 + U(8), y1, mix(RED, 0xFFFFFF, flash), 0.95f * alpha);
+    int x = x0 + U(32);
+    text(TEXT, label_px, L"ACHIEVEMENT UNLOCKED", x, y0 + U(18), PALE_TOP, PALE_BOTTOM, alpha);
+    text(TITLE, title_px, n.name, x, y0 + U(52), GOLD_TOP, GOLD_BOTTOM, alpha);
+    text(TEXT, text_px, n.text, x, y0 + U(114), PALE_TOP, PALE_BOTTOM, alpha);
+    if (t > SHINE_AT && t < SHINE_AT + SHINE_TIME) shine(x0, y0, x1, y1, float((t - SHINE_AT) / SHINE_TIME));
+    drawn_ = true;
+    return true;
+}

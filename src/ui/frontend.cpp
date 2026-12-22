@@ -185,8 +185,11 @@ static const wchar_t* const TAB_ABOUT[] = {L"Enhanced, or as in 1998", L"Screen,
                                            L"Lighting, ray tracing, game art", L"Volume, speakers, sound", L"Devices, buttons, vibration",
                                            L"Controls, force feedback, rotation", L"Driver, gears, units"};
 
+const wchar_t* const Frontend::RECORD_TAB_NAMES[Frontend::RECORD_TAB_COUNT] = {L"ACHIEVEMENTS", L"STATS"};
+static const wchar_t* const RECORD_TAB_ABOUT[] = {L"Unlocked and still to get", L"Totals and best laps"};
+
 void Frontend::set_tab(int t) {
-    tab_ = (t + TAB_COUNT) % TAB_COUNT;
+    tab_ = (t + tab_count()) % tab_count();
     scroll_ = 0;
     selected_ = 1;   // the first row (the column of sections is not one)
     hovered_ = -1;
@@ -199,7 +202,7 @@ std::vector<Frontend::Item> Frontend::items() const {
     case Screen::Main: {
         std::vector<Item> list = {{PLAY, L"PLAY", L"", L"Arcade races and the championship"},
                                   {OPTIONS, L"OPTIONS", L"", L"Display, sound and controls"},
-                                  {RECORDS, L"RECORDS", L"COMING SOON", L"Achievements and statistics (coming soon)", false},
+                                  {RECORDS, L"RECORDS", L"", L"Achievements and statistics: " + record_summary()},
                                   {QUIT, L"QUIT", L"", L"Close the game"}};
         // DEBUG is for testing only: hidden unless the program was started with --debug, or
         // SPB_DEBUG_MENU is set (Sega Rally 2 Native's)
@@ -390,6 +393,12 @@ std::vector<Frontend::Item> Frontend::items() const {
             {BACK, L"BACK", L"", options_from_pause_ ? L"Return to the pause menu" : L"Return to the main menu"});
         return list;
     }
+    case Screen::Records: {
+        std::vector<Item> list = {{TABS, L"", L"", record_summary()}};
+        for (Item& row : record_rows()) list.push_back(std::move(row));
+        list.push_back({BACK, L"BACK", L"", L"Return to the main menu"});
+        return list;
+    }
     default:
         return {};
     }
@@ -445,7 +454,7 @@ void Frontend::open(Screen s) {
     dirty_ = true;
     // The main menu coming up (not back from one of its own pages): its
     // entries in from the right edge, as in Windjammers
-    if (s == Screen::Main && was != Screen::Options && was != Screen::Play && was != Screen::Debug) {
+    if (s == Screen::Main && was != Screen::Options && was != Screen::Records && was != Screen::Play && was != Screen::Debug) {
         slide_from_ = menu_clock() + INTRO_AFTER;
         slide_out_ = false;
         slide_intro_ = true;
@@ -476,6 +485,8 @@ void Frontend::activate(const Item& it, int dir) {
     case LOAD_GAME: slide_to(Screen::Load, 0); break;
     case SAVED_GAME: play_mode = 2, play_saved = it.index; push(Action::Play); break;
     case OPTIONS: options_from_pause_ = false; tab_ = 0; open(Screen::Options); selected_ = 1; break;
+    case RECORDS: options_from_pause_ = false; tab_ = 0; open(Screen::Records); selected_ = 1; break;
+    case REC_ROW: break;   // a record: nothing to change
     case QUIT: push(Action::Quit); break;
     case QUIT_TO_MENU: push(Action::QuitToMenu); break;
     case RACE_MENU: push(Action::RaceMenu); break;
@@ -638,6 +649,7 @@ void Frontend::back() {
             slide_out_ = slide_intro_ = false;
         }
         break;
+    case Screen::Records: open(Screen::Main); selected_ = index_of(RECORDS); break;
     case Screen::Pause: push(Action::Resume); break;
     case Screen::Main: selected_ = index_of(QUIT); dirty_ = true; break;
     case Screen::Play: slide_to(Screen::Main, 0); break;   // PLAY chosen
@@ -695,6 +707,16 @@ bool Frontend::key(int vk) {
         push(Action::BindClear);
         return true;
     }
+    if (screen_ == Screen::Records) switch (vk) {   // sections and rows as on the settings page; nothing to change
+        case 'Q': case VK_PRIOR: case VK_LEFT: case 'A': set_tab(tab_ - 1); return true;
+        case 'E': case VK_NEXT: case VK_RIGHT: case 'D': set_tab(tab_ + 1); return true;
+        case VK_TAB: set_tab(tab_ + ((GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1)); return true;
+        case VK_UP: case 'W': select(selected_ <= 1 ? n - 1 : selected_ - 1); return true;
+        case VK_DOWN: case 'S': select(selected_ >= n - 1 ? 1 : selected_ + 1); return true;
+        case VK_RETURN: case VK_SPACE: if (selected_ == n - 1) back(); return true;
+        case VK_ESCAPE: case VK_BACK: back(); return true;
+        default: return false;
+        }
     if (screen_ == Screen::Options) switch (vk) {   // tab keys
         case 'Q': case VK_PRIOR: set_tab(tab_ - 1); return true;
         case 'E': case VK_NEXT: set_tab(tab_ + 1); return true;
@@ -810,7 +832,7 @@ void Frontend::wheel(int x, int y, int delta) {
     auto list = items();
     bool on_value = hovered_ >= 0 && hovered_ < int(values_.size()) && values_[hovered_].left >= 0 &&
                     x >= values_[hovered_].left;
-    bool scrolls = screen_ == Screen::Options && options_scroll_;
+    bool scrolls = (screen_ == Screen::Options || screen_ == Screen::Records) && options_scroll_;
     // CONTROLS' buttons: the wheel would start listening for one; it moves the choice instead
     bool key_row = hovered_ >= 0 && hovered_ < int(list.size()) && list[hovered_].id == OPT_BIND;
     if (key_row && !scrolls) {
@@ -832,6 +854,91 @@ std::vector<Frontend::Action> Frontend::take_actions() {
     std::vector<Action> a;
     a.swap(actions_);
     return a;
+}
+
+// ---- RECORDS ----
+
+namespace {
+
+std::wstring grouped(int64_t v) {   // 12,345
+    std::wstring d = std::to_wstring(v), r;
+    for (size_t i = 0; i < d.size(); i++) {
+        if (i && (d.size() - i) % 3 == 0) r += L',';
+        r += d[i];
+    }
+    return r;
+}
+
+std::wstring race_time(int64_t ms) {   // 1:26.59, as the game shows its times
+    if (ms <= 0) return L"-";
+    wchar_t b[32];
+    swprintf(b, 32, L"%lld:%02lld.%02lld", (long long)(ms / 60000), (long long)(ms / 1000 % 60), (long long)(ms / 10 % 100));
+    return b;
+}
+
+std::wstring hours(int64_t ms) {   // 3 H 05 MIN
+    wchar_t b[32];
+    swprintf(b, 32, L"%lld H %02lld MIN", (long long)(ms / 3600000), (long long)(ms / 60000 % 60));
+    return b;
+}
+
+}  // namespace
+
+std::wstring Frontend::record_summary() const {
+    int got = 0;
+    for (int64_t t : records.unlocked) got += t != 0;
+    return std::to_wstring(got) + L" of " + std::to_wstring(achievement_table().size()) + L" unlocked";
+}
+
+std::vector<Frontend::Item> Frontend::record_rows() const {
+    std::vector<Item> rows;
+    const Stats& s = records.stats;
+    if (tab_ == 0) {   // achievements: unlocked first (newest on top), then the rest in the table's order
+        const auto& table = achievement_table();
+        std::vector<int> order(table.size());
+        for (size_t i = 0; i < order.size(); i++) order[i] = int(i);
+        auto when = [&](int i) { return size_t(i) < records.unlocked.size() ? records.unlocked[size_t(i)] : 0; };
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return when(a) > when(b); });
+        for (size_t k = 0; k < order.size(); k++) {
+            const int i = order[k];
+            const AchievementInfo& a = table[size_t(i)];
+            const bool lit = when(i) != 0, first = k == 0 || lit != (when(order[k - 1]) != 0);
+            std::wstring value = L"LOCKED";
+            if (lit) {
+                time_t t = time_t(when(i));
+                wchar_t b[32];
+                wcsftime(b, 32, L"%d %b %Y", localtime(&t));
+                value = b;
+            } else if (a.goal > 1) {
+                const int64_t p = achievement_progress(s, i);
+                value = std::string(a.key) == "veteran" ? hours(p) + L" / " + std::to_wstring(a.goal / 3600000) + L" H"
+                                                        : grouped(p) + L" / " + grouped(a.goal);
+            }
+            rows.push_back({REC_ROW, a.name, value, a.text, lit, -1, first ? lit ? L"UNLOCKED" : L"LOCKED" : nullptr});
+        }
+        return rows;
+    }
+    const wchar_t* group = L"TOTALS";
+    auto row = [&](const std::wstring& label, const std::wstring& value, const std::wstring& detail) {
+        rows.push_back({REC_ROW, label, value, detail, true, -1, group});
+        group = nullptr;
+    };
+    auto of = [](int n, int all) { return std::to_wstring(n) + L" / " + std::to_wstring(all); };
+    row(L"TIME PLAYED", hours(s.play_time), L"In races");
+    row(L"RACES FINISHED", grouped(s.races_finished), L"Of " + grouped(s.races_started) + L" started, in arcade and in the championship");
+    row(L"RACES WON", grouped(s.races_won), L"In arcade and in the championship");
+    row(L"CHAMPIONSHIPS", grouped(s.championships), L"Begun.  Won: " + grouped(s.championships_won));
+    row(L"RADARS BUSTED", grouped(s.radars_busted),
+        s.radars_busted ? L"Different ones: " + of(stats_bits(uint32_t(s.radars)), STAT_MAIN_TRACKS * STAT_RADARS) + L".  The best, " +
+                              std::to_wstring(s.best_radar_over) + L" km/h over the limit"
+                        : L"In the championship");
+    row(L"SHORTCUTS FOUND", of(stats_bits(uint32_t(s.shortcuts)), STAT_SHORTCUTS), L"On the six main tracks");
+    group = L"BEST LAPS";
+    for (int i : STAT_TRACK_ORDER) {
+        const Stats::Track& t = s.track[i];
+        row(STAT_TRACK_NAMES[i], race_time(t.best_lap), t.best_time ? L"Best race: " + race_time(t.best_time) : L"No race finished yet");
+    }
+    return rows;
 }
 
 // ---- RESTART NOW? ----
@@ -1514,7 +1621,7 @@ void Frontend::set_motion(bool on) {
 
 int Frontend::motion_backdrop() const {
     if (!motion_ || !active() || splash() || over_game()) return -1;
-    if (screen_ == Screen::Options) return 1;
+    if (screen_ == Screen::Options || screen_ == Screen::Records) return 1;
     return 0;
 }
 
@@ -2372,6 +2479,10 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
     auto U = [&](float v) { return int(v * u_ + 0.5f); };
     const int w = w_, h = h_, n = int(list.size());
     const int n_opts = n - 2;   // list: the sections, the options of the open one, BACK
+    const bool rec = screen_ == Screen::Records;   // the records: their sections and rows, nothing to change
+    const int tabs = tab_count();
+    auto tab_label = [&](int t) { return rec ? RECORD_TAB_NAMES[t] : TAB_NAMES[t]; };
+    auto tab_about = [&](int t) { return rec ? RECORD_TAB_ABOUT[t] : TAB_ABOUT[t]; };
     // The page darkens what is behind it: the blurred backdrop, or the paused game
     // (the game's HUD must not show through: blurred under the pause settings, else nearly black)
     fill(0, 0, w, h, over_game && !pause_blur ? 0x000000 : PANEL, over_game && !pause_blur ? 0.9f : 0.6f);
@@ -2385,10 +2496,10 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
     const int top = U(196), bottom = h - U(100);   // the columns, between the title and the key help
 
     // Title, the red mark under it, where this is, and the logo at the top right
-    text(TITLE, U(80), over_game ? L"SETTINGS" : L"OPTIONS", mx, U(34), 0, {0xFFFFFF, 0xE2EAF4, 0, 0, 1, U(3)});
+    text(TITLE, U(80), rec ? L"RECORDS" : over_game ? L"SETTINGS" : L"OPTIONS", mx, U(34), 0, {0xFFFFFF, 0xE2EAF4, 0, 0, 1, U(3)});
     fill(mx + U(2), U(134), mx + U(74), U(139), SABER, 1);
     std::wstring crumb = std::wstring(over_game ? L"Pause" : L"Main menu") + L"  ›  " +
-                         (over_game ? L"Settings" : L"Options") + L"  ›  " + title_case(TAB_NAMES[tab_]);
+                         (rec ? L"Records" : over_game ? L"Settings" : L"Options") + L"  ›  " + title_case(tab_label(tab_));
     text(ROW_MEDIUM, U(24), crumb, mx + U(92), U(120), 0, {PAGE_DIM, PAGE_DIM});
     if (logo_.w > 0) {   // above the panel (its top at top - 8), right-aligned with it
         int lw = U(wide ? 300.0f : 240.0f), lh = lw * logo_.h / logo_.w;
@@ -2412,7 +2523,7 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
         ribbon(r.left - sl / 2, r.top, r.right, r.bottom, sl, 0.85f, 0.0f, U(10), U(8), 1);
         if (!gliding_) triangle(rail_x + U(8), ty + U(28), U(18), +1, 0xFFE08A, 0.95f);
     }
-    for (int t = 0; t < TAB_COUNT; t++) {
+    for (int t = 0; t < tabs; t++) {
         int y = top + t * sec_h;
         bool open_tab = t == tab_;
         RECT r{rail_x - U(20), y - U(8), rail_x + rail_w, y + sec_h - U(16)};
@@ -2420,15 +2531,15 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
         } else if (selected_ == 0 && hovered_ == 0 && mouse_y_ >= r.top && mouse_y_ < r.bottom) {
             hgrad(r.left, r.top, r.right, r.bottom, 0xFFFFFF, 0.08f, 0.0f);   // under the pointer
         }
-        text(TITLE, U(44), TAB_NAMES[t], rail_x + U(26), y - U(6), 0,
+        text(TITLE, U(44), tab_label(t), rail_x + U(26), y - U(6), 0,
              {open_tab ? 0xFFFFFFu : PAGE_DIM, open_tab ? 0xE2EAF4u : PAGE_DIM, 0, 0, 1, U(2)});
-        text(BODY, U(17), TAB_ABOUT[t], rail_x + U(28), y + U(46), 0,
+        text(BODY, U(17), tab_about(t), rail_x + U(28), y + U(46), 0,
              {open_tab ? 0xD2DAE6u : PAGE_FAINT, open_tab ? 0xD2DAE6u : PAGE_FAINT});
         tab_rects_.push_back(r);
     }
-    hit_[0] = {rail_x - U(20), top - U(8), rail_x + rail_w, top + TAB_COUNT * sec_h - U(16)};
+    hit_[0] = {rail_x - U(20), top - U(8), rail_x + rail_w, top + tabs * sec_h - U(16)};
     {   // BACK, under the sections
-        int y = top + TAB_COUNT * sec_h + U(28);
+        int y = top + tabs * sec_h + U(28);
         bool sel = selected_ == n - 1;
         RECT r{rail_x - U(20), y - U(6), rail_x + rail_w, y + U(58)};
         if (sel) {
@@ -2554,7 +2665,7 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
             uint32_t vc = it.enabled ? VALUE : PAGE_FAINT;
             vx0 = right - text(ROW, label_px, it.value, right, ty, 2, sel && it.enabled ? gold : Style{vc, vc, 0, 0, 1, U(2)});
         }
-        if (sel && it.enabled) {
+        if (sel && it.enabled && !rec) {   // (a record has nothing to change)
             triangle(vx0 - U(20), cy, U(14), -1, GOLD_BOTTOM, 1);
             triangle(right + U(13), cy, U(14), +1, GOLD_BOTTOM, 1);
         }
@@ -2585,7 +2696,7 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
         const wchar_t* kicker = section ? L"SECTION" : back || n_opts <= 0 ? L"" : group_name[std::clamp(selected_ - 1, 0, n_opts - 1)];
         if (kicker && *kicker) text(ROW_MEDIUM, U(20), kicker, x, py, 0, {GROUP_RED, GROUP_RED});
         py += U(30);
-        std::wstring title = section ? std::wstring(TAB_NAMES[tab_]) : it.label;
+        std::wstring title = section ? std::wstring(tab_label(tab_)) : it.label;
         int title_px = U(60);
         while (title_px > U(36) && measure(TITLE, title_px, title) > inner) title_px -= U(4);
         text(TITLE, title_px, title, x, py, 0, {0xFFFFFF, 0xE2EAF4, 0, 0, 1, U(3)});
@@ -2600,8 +2711,8 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
         fill(x, py, px1 - pad, py + std::max(1, U(1)), PAGE_LINE, 1);
         py += U(24);
         int text_end = bottom - U(16);
-        if (tab_ == WHEEL_TAB) text_end = draw_wheel_live(x, inner, bottom - U(24)) - U(20);
-        std::wstring about = section ? std::wstring(TAB_ABOUT[tab_]) + L".  " + it.hint : it.hint;
+        if (!rec && tab_ == WHEEL_TAB) text_end = draw_wheel_live(x, inner, bottom - U(24)) - U(20);
+        std::wstring about = section ? std::wstring(tab_about(tab_)) + L".  " + it.hint : it.hint;
         for (const std::wstring& line : wrap(BODY, U(24), about, inner)) {
             if (py + U(34) > text_end) break;
             text(BODY, U(24), line, x, py, 0, {0xD6DEEA, 0xD6DEEA});
@@ -2614,16 +2725,18 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
     fill(0, h - U(76), w, h - U(76) + std::max(1, U(1)), PAGE_LINE, 1);
     struct Key { const wchar_t *pad, *key, *what; };
     std::vector<Key> keys = pad_prompts
-        ? std::vector<Key>{{L"LS", nullptr, L"SELECT / CHANGE"}, {L"LB", nullptr, L""}, {L"RB", nullptr, L"SECTION"},
+        ? std::vector<Key>{{L"LS", nullptr, rec ? L"SELECT" : L"SELECT / CHANGE"}, {L"LB", nullptr, L""}, {L"RB", nullptr, L"SECTION"},
                            {L"B", nullptr, L"BACK"}}
-        : std::vector<Key>{{nullptr, L"UP / DOWN", L"SELECT"}, {nullptr, L"LEFT / RIGHT", L"CHANGE"},
-                           {nullptr, L"Q / E", L"SECTION"}, {nullptr, L"ESC", L"BACK"}};
-    if (tab_ == WHEEL_TAB || (selected_ >= 0 && selected_ < n && list[selected_].id == OPT_BIND))
+        : rec ? std::vector<Key>{{nullptr, L"UP / DOWN", L"SELECT"}, {nullptr, L"Q / E", L"SECTION"}, {nullptr, L"ESC", L"BACK"}}
+              : std::vector<Key>{{nullptr, L"UP / DOWN", L"SELECT"}, {nullptr, L"LEFT / RIGHT", L"CHANGE"},
+                                 {nullptr, L"Q / E", L"SECTION"}, {nullptr, L"ESC", L"BACK"}};
+    if (rec) {   // (nothing to clear or to choose from)
+    } else if (tab_ == WHEEL_TAB || (selected_ >= 0 && selected_ < n && list[selected_].id == OPT_BIND))
         keys.insert(keys.end() - 1, Key{L"Y", L"DEL", L"CLEAR"});
     else keys.insert(keys.begin() + (pad_prompts ? 1 : 2), Key{L"A", L"ENTER", L"LIST"});   // (the wheel's controls: none)
     int kh = U(34), kx = mx;
     for (const Key& k : keys) prompt(kx, h - U(38) - kh / 2, kh, k.pad, k.key, k.what);
-    if ((tab_ == WHEEL_TAB || tab_ == CONTROLS_TAB) && wheel_prompt.on) draw_wheel_prompt();
+    if (!rec && (tab_ == WHEEL_TAB || tab_ == CONTROLS_TAB) && wheel_prompt.on) draw_wheel_prompt();
     else prompt_choices_.clear();
 }
 
@@ -2664,7 +2777,7 @@ bool Frontend::draw(int w, int h, std::vector<uint32_t>& out) {
     }
     auto U = [&](float v) { return int(v * u_ + 0.5f); };
     bool over_game = this->over_game();
-    bool page = screen_ == Screen::Options;
+    bool page = screen_ == Screen::Options || screen_ == Screen::Records;
     if (over_game) out.assign(size_t(w) * h, 0);
     else {
         if (bg_.empty()) backdrop_background();

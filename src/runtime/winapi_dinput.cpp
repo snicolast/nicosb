@@ -131,16 +131,20 @@ void make_ours() {
     }
 }
 
+}  // namespace
+
 // The player's car (0x638440: 168 a car), and its gearbox (0x491de0): 20 1 when it is automatic,
 // 21 the gear (0 neutral, 1 to 7, 8 reverse), 70 how many it has
 uint32_t players_car() {
     uint32_t who = (RD32(0x004f9a24) - 0x004f9a28) / 0x250;
     return who < 8 ? RD32(0x00638440 + 0x168 * who) : 0;
 }
-uint32_t gearbox() {
+uint32_t players_gearbox() {
     uint32_t car = players_car(), at = car ? RD32(car + 0x3e4) : 0;
     return at ? RD32(at) : 0;
 }
+namespace {
+
 int gear_of(uint32_t box) { return RD8(box + 0x21) == 8 ? -1 : RD8(box + 0x21); }
 
 // SPB_INPUT_LOG=1: what the player's car made of its commands, five times a second
@@ -149,7 +153,7 @@ void log_car() {
     static DWORD last;
     if (!on || GetTickCount() - last < 200) return;
     last = GetTickCount();
-    uint32_t car = players_car(), box = gearbox();
+    uint32_t car = players_car(), box = players_gearbox();
     if (!car || !box || !car_driven()) return;
     auto f = [&](uint32_t at) { return (int32_t)RD32(car + at) / 65536.0; };
     std::printf("[car] steer %.3f of %.3f (%.3f %.3f), gas %.2f, brake %.2f, commands %03x, speed %.1f, gear %d of %d%s\n", f(0x20), f(0x0c),
@@ -164,7 +168,7 @@ void follow_stick(Inputs& in) {
     static int last = -1, wanted;
     if (in.gear != last) wanted = in.gear;
     last = in.gear;
-    uint32_t box = car_driven() ? gearbox() : 0;
+    uint32_t box = car_driven() ? players_gearbox() : 0;
     if (wanted <= 0 || !box) return;
     const int now = gear_of(box);
     const bool automatic = RD8(box + 0x20) == 1;
@@ -207,7 +211,7 @@ void start_forces(Ctx* c) {
     // The game keeps TRANSMISSION (menu.dll's 0x682f2, the options' 0x7492) in the player's flags
     // when the race is set up (0x4735d0), but the car's gearbox is made automatic all the same
     // (0x490b10) and nothing makes it manual after: our menu's MANUAL is done here
-    if (uint32_t box = game_manual_told() == 1 ? gearbox() : 0) g_guest[box + 0x20] = 0;
+    if (uint32_t box = game_manual_told() == 1 ? players_gearbox() : 0) g_guest[box + 0x20] = 0;
     uint32_t who = (RD32(0x004f9a24) - 0x004f9a28) / 0x250, options = RD32(0x005affc4);
     if (who >= 8 || RD32(CARS + 0x168 * who + 4) != PLAYER || !options) return;
     if (!g_ours.steer) make_ours();

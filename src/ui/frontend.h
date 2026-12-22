@@ -21,10 +21,11 @@
 
 #include "frontend_settings.h"
 #include "splash_video.h"
+#include "stats.h"
 
 class Frontend {
 public:
-    enum class Screen { None, Splash, Main, Play, Load, Options, Pause, Debug };
+    enum class Screen { None, Splash, Main, Play, Load, Options, Pause, Debug, Records };
     enum class Action { None, Play, Resume, RaceMenu, Quit, QuitToMenu, SettingsChanged,
                         DisplayChanged,   // MODE / RESOLUTION to the window
                         Restart,          // RESTART NOW
@@ -114,6 +115,9 @@ public:
     bool pad_prompts = false;   // a gamepad drives the menu: its buttons in the key help and hints, not the keyboard's
     bool pad_playstation = false;   // ...drawn as a PlayStation pad's (res/pad/ps), else an Xbox pad's (BUTTON PROMPTS)
 
+    // RECORDS (runtime/stats.h): the copy it shows, taken when the main menu comes up (menu_host.cpp)
+    StatsView records;
+
     // PLAY pressed, until the game shows its first picture: LOADING in PLAY's
     // place, nothing to choose
     bool starting = false;
@@ -137,6 +141,7 @@ private:
         PLAY, OPTIONS, RECORDS, QUIT, ARCADE, CHAMPIONSHIP, LOAD_GAME, SAVED_GAME, MULTIPLAYER,
         BACK, RESUME, RACE_MENU, SETTINGS, QUIT_TO_MENU, ENHANCED_EDITION, TABS,
         DEBUG, DEBUG_TRACKS, DEBUG_GO,   // DEBUG and its page (testing)
+        REC_ROW,       // RECORDS: one of its rows, nothing to change
         OPT_QUALITY,   // (no row: the first of the option ids, the ones >= it are options)
         OPT_EXPERIENCE, OPT_PLAYER, OPT_GEARS, OPT_UNITS, OPT_SYNC_MONITOR, OPT_DISPLAY, OPT_RESOLUTION, OPT_ASPECT, OPT_HUD_AREA, OPT_HUD_SIZE,
         OPT_SCALE, OPT_VSYNC, OPT_MAXFPS, OPT_AA, OPT_MSAA, OPT_ANISO, OPT_SUN, OPT_SHADOWS, OPT_HDR, OPT_AO, OPT_BLOOM, OPT_HUD, OPT_SHARPEN,
@@ -336,7 +341,13 @@ private:
     };
     static const OptionTab OPTION_TABS[];   // frontend.cpp: where each option goes
     void set_tab(int t);
-    int tab_ = 0;   // open tab of the settings
+    int tab_ = 0;   // open tab of the settings, or of the records
+    // RECORDS has the settings page's look: its sections, and the rows of the open one
+    static constexpr int RECORD_TAB_COUNT = 2;
+    static const wchar_t* const RECORD_TAB_NAMES[RECORD_TAB_COUNT];
+    int tab_count() const { return screen_ == Screen::Records ? RECORD_TAB_COUNT : TAB_COUNT; }
+    std::vector<Item> record_rows() const;
+    std::wstring record_summary() const;   // 3 of 27 achievements unlocked
     int scroll_ = 0;           // first option shown (the settings page scrolls only when its rows do not fit)
     bool options_scroll_ = false;   // the settings page's rows did not fit in the last draw
     // The settings page (Options, also from the pause menu): the sections in a

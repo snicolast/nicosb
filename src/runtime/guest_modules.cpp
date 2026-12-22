@@ -20,6 +20,7 @@
 #include "game_files.h"
 #include "guest.h"
 #include "guest_internal.h"
+#include "stats.h"
 #include "winapi.h"
 
 // What tools/x86recomp.py generated for each (build/gen)
@@ -597,7 +598,7 @@ RecompFn g_frame_clock;
 std::atomic<int> g_sync_every;              // modules_sync_monitor's
 std::atomic<double> g_sync_period;
 
-void frame_clock(Ctx* c) {
+void frame_clock_run(Ctx* c) {
     using Clock = std::chrono::steady_clock;     // (QueryPerformanceCounter's)
     static Clock::time_point last;              // the frame before
     static double owed, part;                   // refreshes not yet given; 1/65536 s
@@ -634,6 +635,12 @@ void frame_clock(Ctx* c) {
     WR32(FRAME_TIME, RD32(FRAME_TIME) + (uint32_t)dt);
     c->eip = RD32(c->esp);
     c->esp += 4;
+}
+
+// ... and once a picture, the race read for the records and achievements
+void frame_clock(Ctx* c) {
+    frame_clock_run(c);
+    stats_frame();
 }
 
 void planes_zero(Ctx* c) {

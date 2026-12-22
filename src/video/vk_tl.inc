@@ -1976,7 +1976,8 @@ void vkp_present_tl(const void *frame_ptr, int src_w, int src_h, const unsigned 
     vkCmdClearColorImage(g_cmd, g_images[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &whole);
     t_barrier(g_images[idx], 0, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     t_blit(t_shown, 0, 0, 0, w, h, g_images[idx], 0, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    t_barrier(g_images[idx], 0, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    if (!u_over(idx))
+        t_barrier(g_images[idx], 0, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 
     t_snap_record(idx);
     vkEndCommandBuffer(g_cmd);

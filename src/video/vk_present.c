@@ -495,6 +495,13 @@ static void barrier(VkImage img, VkImageLayout from, VkImageLayout to,
                          0, 0, NULL, 0, NULL, 1, &b);
 }
 
+/* An achievement's notice over the frame (vk_ui.inc): 1 when it was drawn, and the image is ready to be shown */
+#ifdef SPB_VK_UI
+static int u_over(uint32_t idx);
+#else
+static int u_over(uint32_t idx) { (void)idx; return 0; }
+#endif
+
 void vkp_present(const unsigned *pixels, int w, int h, int pitch)
 {
     if (!g_ok || w <= 0 || h <= 0) return;
@@ -564,11 +571,12 @@ void vkp_present(const unsigned *pixels, int w, int h, int pitch)
     blit.dstOffsets[1].x = dx + dw; blit.dstOffsets[1].y = dy + dh; blit.dstOffsets[1].z = 1;
     vkCmdBlitImage(g_cmd, g_pic, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
-    barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-            VK_ACCESS_TRANSFER_WRITE_BIT, 0);
+    if (!u_over(idx))
+        barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                VK_ACCESS_TRANSFER_WRITE_BIT, 0);
     vkEndCommandBuffer(g_cmd);
 
-    VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
     si.waitSemaphoreCount = 1;
     si.pWaitSemaphores = &g_acquired;

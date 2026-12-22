@@ -17,6 +17,7 @@
 
 #include <windowsx.h>
 
+#include "achievement_toast.h"
 #include "bindings.h"
 #include "clock.h"
 #include "frontend.h"
@@ -24,6 +25,7 @@
 #include "gamepad.h"
 #include "guest.h"
 #include "inputs.h"
+#include "stats.h"
 #include "texture_pack.h"
 #include "wheel.h"
 #include "winapi.h"
@@ -50,6 +52,8 @@ std::atomic<bool> g_restart;
 bool g_sizing;                          // the player moves the window's border: Windows has a loop of its own
 double g_resized_at;
 bool g_pad;                             // a gamepad drives the menus
+std::wstring g_fonts;                   // the folder of the menus' fonts
+std::atomic<int> g_volume = 10;         // VOLUME, for the notice's chime
 bool g_held[256];                       // keys pressed in our menu and still down when it closes
 std::thread g_loader;
 
@@ -346,6 +350,7 @@ void main_menu() {
     g_ui.saved_games.clear();
     for (const std::string& name : g_saved) g_ui.saved_games.push_back(from_1252(name));
     g_ui.driving = false;
+    g_ui.records = stats_view();
 }
 
 // ---- the loop --------------------------------------------------------------------------------
@@ -398,6 +403,7 @@ void act(Action a) {
     case Action::Play:
         g_play = g_chosen = true;
         game_all_tracks(g_ui.debug_all_tracks);
+        if (g_ui.debug_all_tracks) stats_unlock_cheat();
         break;
     case Action::Resume: g_ui.open(Screen::None); break;
     case Action::RaceMenu:
@@ -418,7 +424,7 @@ void act(Action a) {
         break;
     case Action::Restart: g_restart = g_leave = true; break;
     case Action::SettingsChanged:
-        sound_volume((float)g_ui.settings.volume / 10.0f);
+        sound_volume((float)(g_volume = g_ui.settings.volume) / 10.0f);
         inputs_rumble(g_ui.settings.vibration, (float)g_ui.settings.trigger_rumble / 100.0f);
         picture_settings();
         save_settings();
@@ -543,7 +549,7 @@ bool menu_init(const std::string& save, const std::string& root, bool wait) {
     // (the first size it is given: at most 16:9, as Sega Rally 2 Native's)
     window_shape(!g_ui.original && g_ui.settings.aspect ? 16.0f / 9.0f : 4.0f / 3.0f);
     window_mode(g_ui.settings.display_mode == 1, g_ui.settings.res_w, g_ui.settings.res_h);
-    sound_volume((float)g_ui.settings.volume / 10.0f);
+    sound_volume((float)(g_volume = g_ui.settings.volume) / 10.0f);
     inputs_rumble(g_ui.settings.vibration, (float)g_ui.settings.trigger_rumble / 100.0f);
     g_ui.refresh_hz = window_refresh();
     picture_settings();
@@ -570,7 +576,10 @@ bool menu_init(const std::string& save, const std::string& root, bool wait) {
         sound_menu_music_open({std::filesystem::u8path(root + "third_party/menu/music.wav"), files_find("DataBin\\RESSON\\Bnk_17.bnm")});
     boot_log("menu music");
     g_ui.init(from_utf8(root));
+    g_fonts = from_utf8(root + "third_party/fonts/");
     boot_log("menu fonts and pictures");
+    // A run the tests drive is not the player's, unless it is the records that are tested
+    if (!g_script || std::getenv("SPB_STATS_TEST")) stats_init(save);
     g_ui.pause_blur = true;
     g_ui.set_motion(true);
     g_ready = true;
@@ -630,6 +639,27 @@ void menu_poll() {
     guest_check_stop();
 }
 
+// In 1998 ORIGINAL there is none (they count, and RECORDS has them)
+void menu_notice() {
+    if (!g_ready || g_ui.original) return;
+    static AchievementToast toast;              // this thread's: the game's engine
+    static bool made, shown;
+    for (int i : stats_take_new_achievements()) {
+        if (!made) made = toast.init(g_fonts);
+        const AchievementInfo& a = achievement_table()[(size_t)i];
+        toast.push(a.name, a.text);
+    }
+    if (!toast.showing() && !shown) return;
+    static std::vector<uint32_t> px;
+    int w = 0, h = 0;
+    RECT c = {};
+    GetClientRect(window_handle(), &c);
+    if (c.right <= 0 || c.bottom <= 0) return;
+    toast.set_volume((float)g_volume / 10.0f);
+    if (toast.draw(c.right, c.bottom, qpc_seconds(), px, w, h)) vkp_ui_notice(w ? px.data() : nullptr, w, h);
+    shown = toast.showing();
+}
+
 bool menu_on() { return g_on || g_loading; }
 void menu_pad_key(PadKey key) {
     if (!g_on) return;
@@ -648,6 +678,7 @@ void menu_shown(void (*then)()) { g_shown = then; }
 
 bool menu_end() {
     menu_loading_end();
+    if (g_ready) stats_save();
     if (g_ready) g_ui.shutdown();
     return g_restart;
 }

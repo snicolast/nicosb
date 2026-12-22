@@ -3,7 +3,8 @@
  * Rally 2 Native's ui_overlay.cpp with a render pass of its own: a picture of
  * the whole window with premultiplied alpha, drawn on the CPU (ui/frontend.cpp),
  * over the last frame of the game, the same blurred, or the menu's own backdrop
- * moving (shaders/backdrop.frag). */
+ * moving (shaders/backdrop.frag). And the notice of a new achievement over the
+ * game's frames (vkp_ui_notice). */
 #include "ui_frag.h"            /* spv_ui_frag, spv_backdrop_frag: built from shaders/ (compose_vert.h: vk_tl.inc) */
 #include "backdrop_frag.h"
 
@@ -19,7 +20,9 @@ typedef struct {
     int dirty;                  /* new pixels in the staging buffer */
     float anchor_x;
 } ULayer;
-static ULayer u_ui, u_back[VKP_BACKDROPS];
+static ULayer u_ui, u_back[VKP_BACKDROPS], u_notice;
+static int u_notice_on;                 /* vkp_ui_notice has a picture */
+#define U_SETS (3 + VKP_BACKDROPS)
 
 /* the last frame of the game (without its black bars), taken when the menu comes up */
 static VkImage u_ground;
@@ -195,18 +198,19 @@ static int u_init(void)
     dli.bindingCount = 1;
     dli.pBindings = &b;
     t_vkCreateDescriptorSetLayout(g_dev, &dli, NULL, &u_dsl);
-    VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 + VKP_BACKDROPS };
+    VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, U_SETS };
     VkDescriptorPoolCreateInfo dpi = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-    dpi.maxSets = 2 + VKP_BACKDROPS;
+    dpi.maxSets = U_SETS;
     dpi.poolSizeCount = 1;
     dpi.pPoolSizes = &ps;
     t_vkCreateDescriptorPool(g_dev, &dpi, NULL, &u_pool);
-    for (int i = 0; i < 2 + VKP_BACKDROPS; ++i) {
+    for (int i = 0; i < U_SETS; ++i) {
         VkDescriptorSetAllocateInfo dai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
         dai.descriptorPool = u_pool;
         dai.descriptorSetCount = 1;
         dai.pSetLayouts = &u_dsl;
-        if (t_vkAllocateDescriptorSets(g_dev, &dai, i == 0 ? &u_ui.set : i == 1 ? &u_frost_set : &u_back[i - 2].set) != VK_SUCCESS)
+        if (t_vkAllocateDescriptorSets(g_dev, &dai, i == 0 ? &u_ui.set : i == 1 ? &u_frost_set : i == 2 ? &u_notice.set :
+                                       &u_back[i - 3].set) != VK_SUCCESS)
             return 0;
     }
     VkPushConstantRange pcr = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(UPush) };
@@ -247,6 +251,12 @@ static void u_fill(ULayer *l, const unsigned *bgra, int w, int h)
 }
 
 void vkp_ui_image(const unsigned *bgra, int w, int h) { u_fill(&u_ui, bgra, w, h); }
+
+void vkp_ui_notice(const unsigned *bgra, int w, int h)
+{
+    u_notice_on = bgra != NULL;
+    if (bgra) u_fill(&u_notice, bgra, w, h);
+}
 
 void vkp_ui_backdrop(int slot, const unsigned *bgra, int w, int h, float anchor_x)
 {
@@ -418,4 +428,31 @@ void vkp_present_ui(int backdrop, int blur_game, float seconds)
     t_snap_record(idx);
     vkEndCommandBuffer(g_cmd);
     t_submit(idx);
+}
+
+/* The notice over a frame of the game, in the window's bottom right corner: the image is taken
+   as the frame's blit left it (TRANSFER_DST) and is then ready to be shown. 0, and nothing done,
+   without one */
+static int u_over(uint32_t idx)
+{
+    if (!u_notice_on || !u_notice.img || u_ready <= 0) return 0;
+    u_window();
+    if (!u_fbs[idx]) return 0;
+    u_upload(&u_notice);
+    VkRenderPassBeginInfo rpb = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
+    rpb.renderPass = u_pass;
+    rpb.framebuffer = u_fbs[idx];
+    rpb.renderArea.extent = g_extent;
+    t_vkCmdBeginRenderPass(g_cmd, &rpb, VK_SUBPASS_CONTENTS_INLINE);
+    VkViewport v = { (float)((int)g_extent.width - u_notice.w), (float)((int)g_extent.height - u_notice.h),
+                     (float)u_notice.w, (float)u_notice.h, 0.0f, 1.0f };
+    VkRect2D sc = { { 0, 0 }, g_extent };
+    if (v.x > 0) { sc.offset.x = (int)v.x; sc.extent.width = (uint32_t)u_notice.w; }    /* (the triangle is larger) */
+    if (v.y > 0) { sc.offset.y = (int)v.y; sc.extent.height = (uint32_t)u_notice.h; }
+    t_vkCmdSetViewport(g_cmd, 0, 1, &v);
+    t_vkCmdSetScissor(g_cmd, 0, 1, &sc);
+    UPush pc = { 0 };
+    u_full(&pc, u_pipe, u_notice.set);
+    t_vkCmdEndRenderPass(g_cmd);
+    return 1;
 }

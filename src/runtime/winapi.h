@@ -108,6 +108,7 @@ bool car_driven();
 // race's own menus (its pause) over it (winapi_dinput.cpp)
 bool race_on();
 bool race_menu_up();                    // ... that menu is up
+uint32_t players_car(), players_gearbox();      // where the game has them, 0 none (winapi_dinput.cpp)
 
 // ---- handles (winapi_threads.cpp) ----
 // A host handle or an object of ours behind a number the guest holds

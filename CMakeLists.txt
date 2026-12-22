@@ -72,9 +72,14 @@ include(cmake/hd_pack.cmake)
 
 # What every program here shares: the runtime without the entry point
 add_library(spb_runtime STATIC
+    src/runtime/disk_writer.cpp
     src/runtime/game_dir.cpp
-    src/runtime/game_files.cpp)
+    src/runtime/game_files.cpp
+    src/runtime/stats.cpp)
 target_include_directories(spb_runtime PUBLIC src/runtime src/common)
+if(MSVC)
+    target_compile_definitions(spb_runtime PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 
 # glslang compiles the GLSL shaders to SPIR-V during the build (no SDK needed), as
 # in Sega Rally 2 Native
@@ -119,12 +124,13 @@ endif()
 
 # The menus: Sega Rally 2 Native's
 add_library(spb_ui STATIC
+    src/ui/achievement_toast.cpp
     src/ui/frontend.cpp
     src/ui/frontend_settings.cpp
     src/ui/splash_video.cpp
     src/ui/ui_draw.cpp)
 target_include_directories(spb_ui PUBLIC src/ui PRIVATE src/common)
-target_link_libraries(spb_ui PUBLIC windowscodecs ole32 oleaut32 mfplat mfuuid gdi32 shell32 user32)
+target_link_libraries(spb_ui PUBLIC spb_runtime windowscodecs ole32 oleaut32 mfplat mfuuid gdi32 shell32 user32 winmm)
 if(MSVC)
     target_compile_definitions(spb_ui PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
@@ -180,6 +186,7 @@ if(EXISTS ${GEN_DIR}/recomp_files.cmake)
         src/runtime/guest.cpp
         src/runtime/guest_modules.cpp
         src/runtime/menu_host.cpp
+        src/runtime/stats_guest.cpp
         src/runtime/winapi_d3d.cpp
         src/runtime/texture_pack.cpp
         src/runtime/winapi_ddraw.cpp
@@ -236,6 +243,9 @@ if(MSVC)
     target_compile_definitions(test_settings PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 add_test(NAME settings COMMAND test_settings WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+add_executable(test_stats tests/test_stats.cpp)
+target_link_libraries(test_stats PRIVATE spb_runtime)
+add_test(NAME stats COMMAND test_stats WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_executable(test_game_files tests/test_game_files.cpp)
 target_link_libraries(test_game_files PRIVATE spb_runtime)
 add_test(NAME game_files COMMAND test_game_files)
