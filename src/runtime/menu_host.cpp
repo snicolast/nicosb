@@ -25,6 +25,7 @@
 #include "gamepad.h"
 #include "guest.h"
 #include "inputs.h"
+#include "player_records.h"
 #include "stats.h"
 #include "texture_pack.h"
 #include "wheel.h"
@@ -351,6 +352,7 @@ void main_menu() {
     for (const std::string& name : g_saved) g_ui.saved_games.push_back(from_1252(name));
     g_ui.driving = false;
     g_ui.records = stats_view();
+    player_records(g_ui.settings.player, g_ui.records.stats);   // (what the game itself has kept, from before too)
 }
 
 // ---- the loop --------------------------------------------------------------------------------

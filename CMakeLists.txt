@@ -75,6 +75,7 @@ add_library(spb_runtime STATIC
     src/runtime/disk_writer.cpp
     src/runtime/game_dir.cpp
     src/runtime/game_files.cpp
+    src/runtime/player_records.cpp
     src/runtime/stats.cpp)
 target_include_directories(spb_runtime PUBLIC src/runtime src/common)
 if(MSVC)

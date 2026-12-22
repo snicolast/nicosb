@@ -30,6 +30,7 @@ struct Stats {
     int races_started = 0, races_finished = 0, races_won = 0;       // arcade and championship
     int championships = 0, championships_won = 0;       // begun; New York won
     int furthest = 0;                           // races of a championship behind the player, 7: New York too
+    int blocks = 0, sweeps = 0;                 // the first block done (top three in its three races); the six races won
     int radars_busted = 0;                      // each pass
     int best_radar_over = 0;                    // km/h over the limit
     int best_prize = 0;                         // money won in one race
@@ -40,8 +41,9 @@ struct Stats {
     int manual_wins = 0, mirror_wins = 0, reverse_wins = 0, wet_wins = 0, dry_tank_wins = 0, led_wins = 0, hard_wins = 0,
         mystery_wins = 0;
     int limps = 0, last_gasps = 0, ghosts_beaten = 0, hat_tricks = 0;
-    // The game's own cheats that go on after the race: everything opened; money for this championship
-    int unlock_cheat = 0, money_cheat = 0;
+    // The game's own cheats that go on after the race: everything opened; this championship with money or
+    // a car of theirs
+    int unlock_cheat = 0, champ_cheat = 0;
     struct Track { int64_t best_lap = 0, best_time = 0; } track[STAT_TRACKS];   // the normal way round only
 };
 
@@ -51,19 +53,23 @@ struct RaceState {
     bool on = false;                            // in a race (not a menu, nor a replay)
     int mode = -1, track = -1, car = -1, difficulty = 0;            // 2 hard
     bool reverse = false, mirror = false, wet = false, manual = false, online = false, damage = false;
-    int cars = 0, laps = 0, race_laps = 0, position = 0;            // 0: first
+    int cars = 0, laps = 0, position = 0;       // laps done; 0: first
     bool finished = false, out = false;         // the finish line crossed; or TIME UP, the car lost
-    int64_t clock = 0, best_lap = 0, last_lap = 0;
-    int64_t checkpoint = -1;                    // ARCADE's time left, -1 none
+    int64_t clock = 0;
+    int64_t time = 0, best_lap = 0, last_lap = 0;       // the race's, once finished; 0 none
+    int64_t spare = 0;                          // the time left at each of ARCADE's checkpoints, added up
     int health = 100;                           // of the car, per cent
     int64_t nitro = 0;                          // spent
-    int prize = 0;                              // money won in this race
+    int prize = 0;                              // money won in this race, once finished
     int radar_passes = 0;                       // radars busted, each pass
     int radar_over[STAT_RADARS] = {};           // best pass, km/h over the limit; 0 not busted
     uint32_t shortcuts = 0;                     // bit id - STAT_SHORTCUT_FIRST: taken in this race
-    int round = 0;                              // the championship's races behind the player
-    int64_t ghost = 0;                          // the lap of the player's own ghost, 0 none
+    int round = 0;                              // the championship's races behind the player...
+    int podiums = 0, wins = 0;                  // ... all of them from the first in the top three, or won: how many
+    int64_t ghost = 0;                          // the lap of the ghost, 0 none
     bool cheated = false;                       // one of the game's cheats is on, or was used in this race
+    bool cheated_on = false;                    // ... one whose effect stays for the championship
+    bool rich = false;                          // a new championship starts with a cheat's money
 };
 
 // Achievement table (stats.cpp): progress is read from Stats
@@ -87,7 +93,6 @@ StatsView stats_view();
 std::vector<int> stats_take_new_achievements();   // unlocked since the last call, for the notice
 void stats_save();                  // at exit, waiting for the files (it also saves by itself as things change)
 void stats_unlock_cheat();          // the game's cheat that opens every track and car was used, or DEBUG's TRACKS ALL
-void stats_money_cheat();           // the one that gives money: the championship on counts no more
 
 // The game's engine thread. True when a race begins with this picture (or begins again)
 bool stats_tick(const RaceState& r, int64_t ms);

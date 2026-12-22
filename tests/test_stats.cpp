@@ -1,10 +1,12 @@
 // Records and achievements (src/runtime/stats.cpp): races played to it, a picture at a time
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <string>
 
-#include "stats.h"
 #include "disk_writer.h"
+#include "player_records.h"
+#include "stats.h"
 
 static int failures = 0;
 
@@ -23,10 +25,11 @@ static bool got(const std::string& key) {
     return false;
 }
 
-static RaceState start(int mode, int track, int car, int cars = 6, int round = 0) {
+static RaceState start(int mode, int track, int car, int cars = 6, int round = 0, bool rich = false) {
     stats_tick(RaceState{}, 16);            // the menus
     RaceState r;
-    r.on = true, r.mode = mode, r.track = track, r.car = car, r.cars = cars, r.race_laps = 3, r.position = cars - 1, r.round = round;
+    r.on = true, r.mode = mode, r.track = track, r.car = car, r.cars = cars, r.position = cars - 1;
+    r.round = r.podiums = r.wins = round, r.rich = rich;
     r.nitro = 1000;
     stats_tick(r, 16);
     r.clock = 1000;
@@ -40,12 +43,37 @@ static void lap(RaceState& r, int position, int64_t time) {
 }
 static void finish(RaceState& r, int position, bool led = false) {
     for (int i = 0; i < 3; i++) lap(r, i == 2 ? position : led ? 0 : 3, 90000);
-    r.finished = true;
+    r.finished = true, r.time = r.clock;
     stats_tick(r, 16);
     stats_tick(r, 16);                      // (the race goes on for the others)
 }
 
+// A record file as the game writes one: its cipher the other way
+static void records() {
+    std::vector<unsigned char> pad1(0x400), big(0x400 * 0x401 + 1);
+    for (size_t i = 0; i < pad1.size(); i++) pad1[i] = (unsigned char)(i * 7 + 3);
+    for (size_t i = 0; i < big.size(); i++) big[i] = (unsigned char)(i * 31 >> 3);
+    const auto pad2 = spb::record_pad2(big);
+    std::string plain(0x94, '\0');
+    plain.replace(0, 10, "California");
+    const int32_t lap = 80 * 65536, race = 250 * 65536, faster = 79 * 65536;
+    memcpy(&plain[0x40], &lap, 4), memcpy(&plain[0x44], &race, 4), memcpy(&plain[0x88], &faster, 4);
+    std::string data = plain;
+    for (size_t i = 0; i < data.size(); i++) {
+        const uint32_t j = spb::RECORD_KEY + (uint32_t)i;
+        const unsigned c = (((unsigned char)plain[i] ^ spb::RECORD_KEY) + (pad1[j & 0x3ff] ^ pad2[j & 0x3ff])) & 255;
+        const unsigned back[4] = {~c, c << 2 | c >> 6, 0u - c, c >> 2 | c << 6};
+        data[i] = (char)back[j & 3];
+    }
+    Stats::Track t;
+    t.best_time = 260000;
+    expect("record decoded", spb::record_decode(data, pad1, pad2) == plain);
+    expect("record read", spb::record_read(plain, &t) && t.best_lap == 79000 && t.best_time == 250000);
+    expect("not a record", !spb::record_read(data, &t) && spb::record_decode(data, {}, pad2).empty());
+}
+
 int main() {
+    records();
     const std::string save = "test_stats_save";
     std::filesystem::remove_all(save);
     std::filesystem::create_directories(save);
@@ -68,6 +96,17 @@ int main() {
     finish(r, 3);
     expect("finished", got("first_finish") && !got("winner") && stats_view().stats.races_finished == 1);
     expect("times", stats_view().stats.track[0].best_lap == 90000 && stats_view().stats.track[0].best_time == 271000);
+
+    // Its replay, and back to the end of the race: still one
+    stats_tick(RaceState{}, 16);
+    stats_tick(r, 16);
+    stats_tick(r, 16);
+    expect("after the replay", stats_view().stats.races_finished == 1);
+    // Started again from there, the end not cleared at once
+    r.clock = 0, r.laps = 0;
+    stats_tick(r, 16);
+    r.finished = false;
+    expect("begun again", stats_tick(r, 16));
 
     // TIME UP is no finish
     r = start(RaceState::ARCADE, 0, 1);
@@ -99,14 +138,10 @@ int main() {
 
     // The checkpoint
     r = start(RaceState::ARCADE, 0, 1);
-    r.checkpoint = 1500;
-    stats_tick(r, 16);
-    r.checkpoint = 30000;
+    r.spare += 1500;
     stats_tick(r, 16);
     expect("1.5 s left", !got("last_gasp"));
-    r.checkpoint = 400;
-    stats_tick(r, 16);
-    r.checkpoint = 30000;
+    r.spare += 400;
     stats_tick(r, 16);
     expect("last gasp", got("last_gasp"));
 
@@ -148,8 +183,7 @@ int main() {
 
     // Money from a cheat: nothing of that championship, everything of the next
     auto round_of = [](int round, int track) { return start(RaceState::CHAMPIONSHIP, track, 1, 6, round); };
-    r = round_of(0, 0);
-    stats_money_cheat();
+    r = start(RaceState::CHAMPIONSHIP, 0, 1, 6, 0, true);
     r.prize = 30000;
     finish(r, 0);
     r = round_of(3, 1);
@@ -161,23 +195,22 @@ int main() {
     for (int round = 0; round < 6; round++) {
         r = round_of(round, ORDER[round]);
         expect("next block", got("next_block") == (round >= 3));
+        expect("no sweep yet", !got("clean_sweep"));
         r.radar_passes = 1, r.radar_over[0] = round ? 45 : 39;
         stats_tick(r, 16);
         if (!round) expect("smile", got("smile") && !got("lead_foot") && !got("hat_trick"));
         r.radar_passes = 3, r.radar_over[1] = r.radar_over[2] = 1;
         stats_tick(r, 16);
         expect("hat trick", got("hat_trick"));
-        finish(r, 0);
-        if (!round) expect("money not known yet", !got("big_payday"));
         r.prize = 20500;
-        stats_tick(r, 16);
+        finish(r, 0);
         expect("big payday", got("big_payday"));
         expect("lead foot", got("lead_foot") == (round > 0));
     }
     expect("18 radars", got("most_wanted") && stats_view().stats.radars_busted == 18 && stats_view().stats.hat_tricks == 6);
-    expect("no sweep yet", !got("clean_sweep"));
+    expect("clean sweep", got("clean_sweep"));
     r = round_of(6, STAT_NEW_YORK);
-    expect("clean sweep", got("clean_sweep") && !got("speed_buster"));
+    expect("not the championship yet", !got("speed_buster"));
     finish(r, 0);
     expect("speed buster", got("speed_buster"));
     r = start(RaceState::ARCADE, 0, STAT_MYSTERY_CAR);
@@ -190,6 +223,9 @@ int main() {
     while (stats_view().stats.races_finished < 50) r = start(RaceState::ARCADE, 0, 1), finish(r, 1);
     expect("50 races", got("road_warrior") && !got("veteran"));
     r = start(RaceState::ARCADE, 0, 1);
+    stats_tick(r, 5 * 3600 * 1000);
+    expect("the pause is no time played", !got("veteran"));
+    r.clock++;
     stats_tick(r, 5 * 3600 * 1000);
     expect("5 hours", got("veteran"));
 

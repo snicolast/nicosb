@@ -768,6 +768,7 @@ EXE_SEEDS = [
     0x00446080,     # draws an object (guest_modules.cpp)
     0x00477fa0,     # the frame clock (guest_modules.cpp)
     0x0045c9d0,     # the processor's speed test (guest_modules.cpp)
+    0x00457820,     # a cheat was typed (stats_guest.cpp)
     0x0041b940,     # a car's force feedback block (winapi_dinput.cpp)
 ]
 

@@ -637,7 +637,9 @@ void frame_clock_run(Ctx* c) {
     c->esp += 4;
 }
 
-// ... and once a picture, the race read for the records and achievements
+// ... and once a picture, the race read for the records and achievements, which the game's cheats
+// (0x457820) stop
+constexpr uint32_t CHEATS = 0x00457820;
 void frame_clock(Ctx* c) {
     frame_clock_run(c);
     stats_frame();
@@ -859,6 +861,7 @@ bool load_image(const Translated& t, const std::string& rel, Module* m, std::str
     if (t.rb == &g_rb)
         for (const RecompEntry* e = t.table; e->fn; ++e)
             if (e->addr == FRAME_CLOCK) g_frame_clock = e->fn, code_set(FRAME_CLOCK + delta, frame_clock);
+            else if (e->addr == CHEATS) code_set(CHEATS + delta, stats_cheat_hook(e->fn));
             else if (e->addr == SECTORS_DRAW) g_sectors_draw = e->fn, code_set(SECTORS_DRAW + delta, sectors_drawn);
             else if (e->addr == OBJECT_DRAW) g_object_draw = e->fn, code_set(OBJECT_DRAW + delta, object_drawn);
     if (t.rb == &g_recomp_renderd3d5_rb && !std::getenv("SPB_ORIG_PLANES"))

@@ -1,8 +1,8 @@
 // Records and achievements (stats.h).
 //
 // Everything comes from RaceState, once a picture. A race with one of the game's cheats counts
-// nothing, nor does one over the network, nor the rest of a championship with
-// money from one; what the cheat that opens every track and car opened
+// nothing, nor does one over the network, nor a championship with money from one;
+// what the cheat that opens every track and car opened
 // counts only once the player has got as far as opens it.
 // What the window shows is a copy taken under a mutex.
 #include "stats.h"
@@ -68,12 +68,12 @@ int64_t raw_progress(const Stats& s, const std::string& k) {
     if (k == "lead_foot") return s.best_radar_over;
     if (k == "hat_trick") return s.hat_tricks;
     if (k == "big_payday") return s.best_prize;
-    if (k == "next_block") return s.furthest >= BLOCK_RACES;
+    if (k == "next_block") return s.blocks;
     if (k == "full_garage") return stats_bits((uint32_t)s.cars_finished & ((1u << STAT_MYSTERY_CAR) - 1));
     if (k == "hard_driver") return s.hard_wins;
     if (k == "coast_to_coast") return stats_bits((uint32_t)s.tracks_won & ((1u << STAT_MAIN_TRACKS) - 1));
     if (k == "most_wanted") return stats_bits((uint32_t)s.radars);
-    if (k == "clean_sweep") return s.furthest >= STAT_MAIN_TRACKS;     // (New York opens for nothing less)
+    if (k == "clean_sweep") return s.sweeps;
     if (k == "speed_buster") return s.championships_won;
     if (k == "mystery_guest") return s.mystery_wins;
     if (k == "veteran") return s.play_time;
@@ -121,12 +121,13 @@ void each_field(Stats& s, F&& f) {
     f("play_time", s.play_time);
     f("races_started", s.races_started), f("races_finished", s.races_finished), f("races_won", s.races_won);
     f("championships", s.championships), f("championships_won", s.championships_won), f("furthest", s.furthest);
+    f("blocks", s.blocks), f("sweeps", s.sweeps);
     f("radars_busted", s.radars_busted), f("best_radar_over", s.best_radar_over), f("best_prize", s.best_prize);
     f("cars_finished", s.cars_finished), f("tracks_won", s.tracks_won), f("radars", s.radars), f("shortcuts", s.shortcuts);
     f("manual_wins", s.manual_wins), f("mirror_wins", s.mirror_wins), f("reverse_wins", s.reverse_wins);
     f("wet_wins", s.wet_wins), f("dry_tank_wins", s.dry_tank_wins), f("led_wins", s.led_wins), f("hard_wins", s.hard_wins);
     f("mystery_wins", s.mystery_wins), f("limps", s.limps), f("last_gasps", s.last_gasps);
-    f("ghosts_beaten", s.ghosts_beaten), f("hat_tricks", s.hat_tricks), f("unlock_cheat", s.unlock_cheat), f("money_cheat", s.money_cheat);
+    f("ghosts_beaten", s.ghosts_beaten), f("hat_tricks", s.hat_tricks), f("unlock_cheat", s.unlock_cheat), f("champ_cheat", s.champ_cheat);
     static const char* const KEYS[STAT_TRACKS] = {"california", "canada", "colorado", "louisiana", "mexico", "nevada", "new_york"};
     for (int i = 0; i < STAT_TRACKS; i++) {
         f(std::string(KEYS[i]) + "_best_lap", s.track[i].best_lap);
@@ -164,7 +165,6 @@ struct Tracker {
     bool racing = false, cheated = false;       // this race
     bool counted = false, done = false;         // ... its start, and its end
     bool led = false;                           // first at the end of every lap so far
-    int64_t ghost = 0;                          // the lap to beat
     bool dirty = false;     // a record, a count or an achievement changed: saved at once
     int64_t played = 0;     // only the time played went up: saved every few minutes
 
@@ -229,17 +229,31 @@ struct Tracker {
             }
     }
 
+    // How far the championship has got, with these races from the first in the top three and won
+    void progress(const RaceState& r, int podiums, int wins) {
+        if (podiums >= BLOCK_RACES) stats.blocks = 1, stats.furthest = std::max(stats.furthest, BLOCK_RACES);
+        if (wins >= STAT_MAIN_TRACKS) stats.sweeps = 1, stats.furthest = std::max(stats.furthest, STAT_MAIN_TRACKS);
+        stats.furthest = std::max(stats.furthest, std::min(r.round, STAT_MAIN_TRACKS));
+    }
+
     void finish(const RaceState& r) {
-        const bool won = r.position == 0 && r.cars > 1, normal = !r.reverse && !r.mirror;
+        const bool won = r.position == 0 && (r.cars > 1 || r.mode == RaceState::CHAMPIONSHIP), normal = !r.reverse && !r.mirror;
         printf("[achievements] race finished: track %d, mode %d, car %d, place %d of %d, %.2f s, lap %.2f s, health %d%%, nitro %.1f s%s\n",
-               r.track, r.mode, r.car, r.position + 1, r.cars, r.clock / 1000.0, r.best_lap / 1000.0, r.health, r.nitro / 1000.0,
+               r.track, r.mode, r.car, r.position + 1, r.cars, r.time / 1000.0, r.best_lap / 1000.0, r.health, r.nitro / 1000.0,
                cheated ? " (not counted)" : "");
         if (cheated) return;
         dirty = true;
         stats.races_finished++;
         if (r.car >= 0 && r.car < STAT_CARS) stats.cars_finished |= 1 << r.car;
-        if (normal) keep_best(stats.track[r.track].best_time, r.clock), keep_best(stats.track[r.track].best_lap, r.best_lap);
+        if (normal) keep_best(stats.track[r.track].best_time, r.time), keep_best(stats.track[r.track].best_lap, r.best_lap);
         if (r.damage && r.health < 25) stats.limps++;
+        if (r.mode == RaceState::CHAMPIONSHIP) {
+            stats.best_prize = std::max(stats.best_prize, r.prize);
+            // (its race among the first ones: this one is not in podiums and wins yet)
+            progress(r, r.podiums + (r.podiums == r.round && r.position < 3), r.wins + (r.wins == r.round && won));
+            // New York's finish line opens the mystery car, first or not
+            if (r.track == STAT_NEW_YORK) stats.furthest = STAT_TRACKS;
+        }
         if (!won) return;
         stats.races_won++;
         if (r.manual) stats.manual_wins++;
@@ -267,28 +281,32 @@ struct Tracker {
             was = r;
             return false;
         }
-        // Another race, or the same one again: its clock went back
-        const bool begins = !racing || r.clock < was.clock || r.track != was.track;
+        // Another race, or the same one again: its clock (time attack's: its laps) went back. One that is
+        // over when it is first seen was counted before (the game goes back to it from its replay)
+        const bool race = r.mode != RaceState::TIME_ATTACK, champ = r.mode == RaceState::CHAMPIONSHIP;
+        const bool begins = (!racing || r.track != was.track || r.laps < was.laps || (race && r.clock < was.clock)) && !r.finished && !r.out;
+        if (!begins && (!racing || r.track != was.track || (race && r.clock < was.clock))) {
+            racing = false;     // (one started again whose end the game has not cleared yet: at the next picture)
+            was = r;
+            return false;
+        }
         if (begins) {
+            if (champ && r.round == 0 && !racing) stats.champ_cheat = r.rich;   // another championship
             racing = led = true;
             counted = done = false;
             cheated = r.online || (stats.unlock_cheat && r.mode != RaceState::CHAMPIONSHIP && stats.furthest < opens_at(r.track, r.car));
-            ghost = r.ghost;
             was = r;
-            was.radar_passes = 0;
             printf("[achievements] race: track %d, mode %d, car %d, round %d\n", r.track, r.mode, r.car, r.round);
         }
-        const bool race = r.mode != RaceState::TIME_ATTACK, champ = r.mode == RaceState::CHAMPIONSHIP;
-        if (begins && champ && r.round == 0) stats.money_cheat = 0;     // another championship
-        cheated |= r.cheated || (champ && stats.money_cheat);
+        if (champ && r.cheated_on && !stats.champ_cheat) stats.champ_cheat = 1, dirty = true;
+        cheated |= r.cheated || r.cheated_on || (champ && stats.champ_cheat);
         if (!cheated && !done && r.clock > 0) {
-            stats.play_time += ms;
-            played += ms;
+            if (r.clock != was.clock) stats.play_time += ms, played += ms;      // (not in the pause)
             if (!counted) {     // it is under way
                 counted = dirty = true;
                 if (race) stats.races_started++;
                 if (champ && r.round == 0) stats.championships++;
-                if (champ && r.round > stats.furthest) stats.furthest = std::min(r.round, STAT_MAIN_TRACKS);
+                if (champ) progress(r, r.podiums, r.wins);     // (one saved before)
             }
             // (the shortcuts of the race before are still there until the caller forgets them)
             if (uint32_t took = begins ? 0 : r.shortcuts & STAT_SHORTCUTS_OF[r.track]) {
@@ -315,12 +333,12 @@ struct Tracker {
                 printf("[achievements] radar: %d passes, over by %d, %d, %d km/h\n", r.radar_passes, r.radar_over[0], r.radar_over[1], r.radar_over[2]);
                 dirty = true;
             }
-            // A checkpoint gives time: with how little left it was reached
-            if (r.mode == RaceState::ARCADE && was.checkpoint >= 0 && was.checkpoint < 1000 && r.checkpoint > was.checkpoint)
-                stats.last_gasps++, dirty = true;
+            // A checkpoint reached, with this much left (the first line crossed adds nothing)
+            if (r.mode == RaceState::ARCADE && r.spare > was.spare && r.spare - was.spare < 1000) stats.last_gasps++, dirty = true;
             if (r.laps > was.laps) {
                 if (r.position != 0) led = false;
-                if (!race && ghost > 0 && r.last_lap > 0 && r.last_lap < ghost) stats.ghosts_beaten++, ghost = r.last_lap;
+                // (a better lap is the ghost's from here on: the one raced against is the picture before's)
+                if (!race && was.ghost > 0 && r.last_lap > 0 && r.last_lap < was.ghost) stats.ghosts_beaten++;
                 if (!race && !r.reverse && !r.mirror) keep_best(stats.track[r.track].best_lap, r.last_lap);
                 dirty = true;
             }
@@ -330,11 +348,6 @@ struct Tracker {
             done = true;
         }
         if (race && r.out && !done) done = true;
-        // The money of the race is known once it is over
-        if (champ && done && !cheated && r.finished && r.prize > stats.best_prize) stats.best_prize = r.prize, dirty = true;
-        // New York's finish line opens the mystery car, first or not
-        if (champ && !cheated && r.track == STAT_NEW_YORK && r.finished && stats.furthest < STAT_TRACKS)
-            stats.furthest = STAT_TRACKS, dirty = true;
         was = r;
         check_achievements();
         if (dirty || played > SAVE_EVERY) save();
@@ -392,11 +405,6 @@ std::vector<int> stats_take_new_achievements() {
 void stats_unlock_cheat() {
     std::lock_guard<std::mutex> lock(g.mutex);
     if (g.on && g.stats.furthest < STAT_TRACKS) g.stats.unlock_cheat = 1, g.dirty = true;
-}
-
-void stats_money_cheat() {
-    std::lock_guard<std::mutex> lock(g.mutex);
-    if (g.on) g.stats.money_cheat = 1, g.dirty = true;
 }
 
 bool stats_tick(const RaceState& r, int64_t ms) { return g.on && g.tick(r, ms); }
