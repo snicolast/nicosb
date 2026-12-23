@@ -20,6 +20,7 @@
 #include "game_files.h"
 #include "guest.h"
 #include "guest_internal.h"
+#include "stats.h"
 #include "winapi.h"
 
 // What tools/x86recomp.py generated for each (build/gen)
@@ -597,7 +598,7 @@ RecompFn g_frame_clock;
 std::atomic<int> g_sync_every;              // modules_sync_monitor's
 std::atomic<double> g_sync_period;
 
-void frame_clock(Ctx* c) {
+void frame_clock_run(Ctx* c) {
     using Clock = std::chrono::steady_clock;     // (QueryPerformanceCounter's)
     static Clock::time_point last;              // the frame before
     static double owed, part;                   // refreshes not yet given; 1/65536 s
@@ -634,6 +635,14 @@ void frame_clock(Ctx* c) {
     WR32(FRAME_TIME, RD32(FRAME_TIME) + (uint32_t)dt);
     c->eip = RD32(c->esp);
     c->esp += 4;
+}
+
+// ... and once a picture, the race read for the records and achievements, which the game's cheats
+// (0x457820) stop
+constexpr uint32_t CHEATS = 0x00457820;
+void frame_clock(Ctx* c) {
+    frame_clock_run(c);
+    stats_frame();
 }
 
 void planes_zero(Ctx* c) {
@@ -852,6 +861,7 @@ bool load_image(const Translated& t, const std::string& rel, Module* m, std::str
     if (t.rb == &g_rb)
         for (const RecompEntry* e = t.table; e->fn; ++e)
             if (e->addr == FRAME_CLOCK) g_frame_clock = e->fn, code_set(FRAME_CLOCK + delta, frame_clock);
+            else if (e->addr == CHEATS) code_set(CHEATS + delta, stats_cheat_hook(e->fn));
             else if (e->addr == SECTORS_DRAW) g_sectors_draw = e->fn, code_set(SECTORS_DRAW + delta, sectors_drawn);
             else if (e->addr == OBJECT_DRAW) g_object_draw = e->fn, code_set(OBJECT_DRAW + delta, object_drawn);
     if (t.rb == &g_recomp_renderd3d5_rb && !std::getenv("SPB_ORIG_PLANES"))

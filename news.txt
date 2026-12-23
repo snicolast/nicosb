@@ -11,6 +11,11 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[7] 2026-12-24
+- New: 27 achievements, from finishing your first race to winning New York and busting all 18 radars. A notice shows each one as you unlock it.
+- New: RECORDS in the main menu, with your achievements, totals, and best lap and race on each track. The best times you already had are there too.
+- Achievements count from this version on. Races with the game's cheats don't count.
+
 [6] 2026-12-19
 - Fixed small roadside signs and objects that vanished for a moment as you approached them, like the turn signs at the end of the studio street in California. This also happened in the 1998 original.
 

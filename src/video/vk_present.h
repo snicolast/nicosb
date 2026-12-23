@@ -106,6 +106,9 @@ enum { VKP_BACKDROP, VKP_BACKDROP_BLURRED, VKP_BACKDROPS };
 void vkp_ui_image(const unsigned *bgra, int w, int h);
 void vkp_ui_backdrop(int slot, const unsigned *bgra, int w, int h, float anchor_x);
 void vkp_present_ui(int backdrop, int blur_game, float seconds);
+/* A small picture (premultiplied alpha) over the game's next frames, in the window's bottom right
+   corner: an achievement's notice. bgra NULL: none, as it starts */
+void vkp_ui_notice(const unsigned *bgra, int w, int h);
 
 #ifdef __cplusplus
 }

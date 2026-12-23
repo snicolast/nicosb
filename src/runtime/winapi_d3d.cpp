@@ -360,7 +360,7 @@ void d3d_present(const Surface& back) {
     if (!blank) menu_loading_end();
     if (IsIconic(window_handle()) || blank) {
         Sleep(16);                                      // nothing to show, and nothing to wait for
-    } else if (std::lock_guard<std::recursive_mutex> lock(video_lock()); f) {
+    } else if (std::lock_guard<std::recursive_mutex> lock(video_lock()); menu_notice(), f) {
         if (out) vkp_read_next(dump_drawn);
         else if (g_snap.exchange(false)) snap(f);
         // the game's 16:9: the band of the frame it is drawn in, as wide as the view it was given;
