@@ -35,7 +35,7 @@ constexpr size_t NAME_MAX = 12;     // NAME: the letters that fit in the game's 
 // The early preview release: police tape across the menus' top-left
 // corner says so (Frontend::police_tape), as Virtua Cop 2 Native's preview
 // did. false for the full release
-constexpr bool PREVIEW_RELEASE = true;
+constexpr bool PREVIEW_RELEASE = false;
 
 // The player's name as the settings keep it (only letters and digits are written)
 std::wstring wide_name(const std::string& s) { return std::wstring(s.begin(), s.end()); }

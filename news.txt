@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[8] 2026-12-24
+- Nico SB is out of preview: it is now Polished. The PREVIEW VERSION tape is gone from the menus.
+
 [7] 2026-12-24
 - New: 27 achievements, from finishing your first race to winning New York and busting all 18 radars. A notice shows each one as you unlock it.
 - New: RECORDS in the main menu, with your achievements, totals, and best lap and race on each track. The best times you already had are there too.
