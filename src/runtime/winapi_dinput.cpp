@@ -26,11 +26,13 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "ffb_model.h"
 #include "force_effects.h"
 #include "inputs.h"
 #include "pad_rumble.h"
 #include "window.h"
 #include "winapi_ddraw.h"
+#include "wheel.h"
 
 namespace spb {
 namespace {
@@ -275,8 +277,22 @@ Ground ground_of(uint32_t kind) {
     return drag >= 0xf00 ? Ground::WORN_ROAD : Ground::ROAD;
 }
 
+// FFB MODE ENHANCED (ffb_model.h): the model, and the game's events of this step for it
+FfbModel g_model;
+FfbEvents g_events;
+
+// A kind of ground's grip, from the same table (16.16: 1 a road's)
+float grip_of(uint32_t kind) { return kind >= 10 ? 0.0f : (float)(int32_t)RD32(0x0064ed88 + 100 * kind) / 65536.0f; }
+
+// (the same kinds in the same order)
+static_assert((int)Ground::AIR == (int)FfbGround::AIR && (int)Ground::SNOW == (int)FfbGround::SNOW);
+FfbGround ffb_ground(Ground g) { return (FfbGround)(int)g; }
+
 void take_forces() {
-    if (!g_forces || !RD32(DEVICE)) return;
+    if (!g_forces || !RD32(DEVICE)) {
+        g_model.reset();
+        return;
+    }
     const uint32_t b = RD32(BLOCK);
     auto taken = [&](uint32_t at, uint32_t flag) {
         uint32_t flags = RD32(b + at);
@@ -298,32 +314,66 @@ void take_forces() {
     if (taken(0x144, 4) && RD32(b + 0x14c) <= 10000)                                    // Surface_FX
         force_change(Force::SURFACE, {E::SINE, of10000(0x14c), RD32(b + 0x150) / 1e6}, 1);
     else if (RD32(b + 0x144) & 1) force_stop(Force::SURFACE);
-    if (taken(0x178, 4)) play("bump", Force::SHOCK, {E::CONSTANT, 1.0f, 0, 0.1}, of10000(0x17c), 1);
+    if (taken(0x178, 4)) {
+        play("bump", Force::SHOCK, {E::CONSTANT, 1.0f, 0, 0.1}, of10000(0x17c), 1);
+        g_events.bump = std::max(g_events.bump, of10000(0x17c));
+    }
     if (taken(0x180, 4)) {
         if (RD32(b + 0x184) == 5)                                                       // CrashLanding_FX
             play("hard landing", Force::CRASH_LANDING, {E::SQUARE, 1.0f, 0.25, 2.0, 0, 0.567}, of10000(0x188), 1);
         else                                                                            // SmallLanding_FX
             play("landing", Force::LANDING, {E::SINE, 0.8f, 0.166666, 0.8, 0.1, 0.7, 1.0f, 0}, of10000(0x188), 1);
+        g_events.landing = std::max(g_events.landing, of10000(0x188)), g_events.crash_landing |= RD32(b + 0x184) == 5;
     }
-    if (taken(0x168, 1)) force_stop(Force::SCRAPE);
+    if (taken(0x168, 1)) force_stop(Force::SCRAPE), g_events.scrape_off = true;
     if (taken(0x168, 4)) {
         // For a wheel only its side counts (0x10003aa0)
         float side = std::sin((float)(int32_t)RD32(b + 0x170) * 0.01745329f) < 0 ? -1.0f : 1.0f, gain = of10000(0x174);
         uint32_t kind = RD32(b + 0x16c);
         if (kind == 1) play("knock", Force::SHOCK, {E::CONSTANT, 1.0f, 0, 0.1}, gain, side);
         if (kind == 1 || kind == 2) play("scrape", Force::SCRAPE, {E::CONSTANT, 1.0f}, gain, side);   // CollisionFriction_FX
+        if (kind == 1) g_events.knock = gain, g_events.knock_side = side;
+        if (kind == 1 || kind == 2) g_events.scrape_on = true, g_events.scrape = gain, g_events.scrape_side = side;
+        if (kind == 3) g_events.collision = gain, g_events.collision_side = side;
         if (kind == 3)                                                                  // HighCollision_FX
             play("collision", Force::COLLISION, {E::SQUARE, 0.3125f, 0.15, 1.0, 0.257, 0.318, 1.0f, 0.0875f}, gain, side);
     }
-    if (taken(0x160, 4) && (RD32(b + 0x164) == 2 || RD32(b + 0x164) == 3))              // GearPass_FX
+    if (taken(0x160, 4) && (RD32(b + 0x164) == 2 || RD32(b + 0x164) == 3)) {            // GearPass_FX
         play("gear", Force::GEAR, {E::SINE, 0.6f, 0.1, 0.1}, own, 1);
-    if (taken(0x18c, 4) && RD32(b + 0x190) == 1)                                        // Turbo_FX
+        g_events.gear = true;
+    }
+    if (taken(0x18c, 4) && RD32(b + 0x190) == 1) {                                      // Turbo_FX
         play("nitro", Force::TURBO, {E::SINE, 0.5f, 0.02, 3.25, 0.4, 2.85}, own, 1);
+        g_events.nitro = true;
+    }
     // Where the car is, and the first axis of its own (it points that way): 16.16
     if (uint32_t car = players_car()) {
         auto f = [&](uint32_t at) { return (int32_t)RD32(car + at) / 65536.0; };
         pad_rumble_ground({ground_of(RD32(b + 0x50)), ground_of(RD32(b + 0x64)), ground_of(RD32(b + 0x78)), ground_of(RD32(b + 0x8c))});
         pad_rumble_car(f(0x3f0), f(0x3f4), (float)f(0x3fc), (float)f(0x400), (float)f(0x474));
+        // FFB MODE ENHANCED: a step of the model each time the car has moved (a physics step;
+        // the pause and the menus read the controls without one), its force for the wheel
+        static double last_x = 1e30, last_y = 1e30;
+        const double x = f(0x3f0), y = f(0x3f4);
+        if (wheel_ffb_enhanced() && (x != last_x || y != last_y)) {
+            FfbCar c;
+            c.x = x, c.y = y, c.z = (float)f(0x3f8);
+            c.ahead_x = (float)f(0x3fc), c.ahead_y = (float)f(0x400), c.ahead_z = (float)f(0x404);
+            c.left_z = (float)f(0x410);
+            c.speed = (float)f(0x474);
+            c.lock = f(0x0c) > 0.05 ? (float)f(0x0c) : 0.349f;
+            const WheelLive& w = wheel_live();
+            c.steer = w.steer, c.gas = w.gas, c.brake = w.brake;
+            for (int i = 0; i < 4; i++) {
+                const uint32_t kind = RD32(b + 0x50 + 0x14 * i);
+                c.ground[i] = ffb_ground(ground_of(kind));
+                c.grip[i] = grip_of(kind);
+            }
+            ffb_model_publish(g_model.step(c, g_events, wheel_ffb_tuning()));
+            g_events = FfbEvents{};
+        }
+        last_x = x, last_y = y;
+        if (!wheel_ffb_enhanced()) g_model.reset(), g_events = FfbEvents{};
     }
     // Not taken: SkyAndIce_FX (b + 194), a damper below 0, which Sega Rally 2 Native's wheel
     // does not have, and Acceleration_FX (b + 19c), only for joysticks

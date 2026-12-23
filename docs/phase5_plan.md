@@ -239,6 +239,14 @@ Each ends in something that can be run and checked, and its own pull request.
   DLL only gives to joysticks.
 - The side was checked in the pictures of a race: the fence on the right gives a push from the right.
 - `SPB_FFB_LOG=1` prints each effect and what the wheel is asked for.
+- **FFB MODE ENHANCED** (`ffb_model.cpp`, Sega Rally 2 Native's model): the force from the car instead, once a
+  physics step, for the wheel only (the pads keep the game's effects). The car object has no velocity: the
+  position's change over a step is used (+3f0, metres, z up; its length matches the speed +474 to 1 %), with
+  the axes ahead (+3fc) and to the left (+408, whose z is the roll), and the front wheels' angle (+20, - to the
+  left) and full lock (+0c, 0.349 rad). Found by writing the object out every frame of autopilot races
+  (California). The hits are the game's own events, with their side. Not known yet: which of the force block's
+  four grounds is a front wheel (the grip is the four's), the wheels' speeds (no locking or spinning), the
+  suspension (no ENHANCED PLUS).
 
 ## The gamepad's vibration
 
