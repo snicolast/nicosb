@@ -173,8 +173,17 @@ void view_drawn(Ctx* c) {
 // and the nodes it lists, as the game draws them from there: the versions further off (California's
 // Start57av and Start57ba beside Start57) are in the lists of the sectors further away, and with
 // each sector's list alone no face of the track is there twice in another version (California: 1563
-// faces were, with all of them). What moves is drawn into the shadow map as the game draws it; the
-// track's own polygons, which the game draws, cast nothing
+// faces were, with all of them). The track's own polygons, which the game draws, cast nothing.
+//
+// What moves casts whole too, not only the part of it on the screen (the bridge of Nevada, a part of
+// the UFO's crash, lost its shadow on the road as you drove up to it, Sergi, 2026-12-25). The track's
+// (the sea's waves) is read again each frame. The rest the game draws with OBJECT_DRAW in SECTORS_DRAW:
+// the animated scenes (0x5be8d0, 0x14c bytes each, 0x5be8c8 of them; FUN_0044fa00 puts each part's
+// object on the stack, placed as it is in this frame) and what a car can knock down (0x66cc54). It asks
+// for each of them wherever the camera looks, and OBJECT_DRAW itself leaves out those out of the view,
+// so each one is read there, before that (object_drawn). An object's vertices are turned by its rows
+// (+0x7c, 16.16) and moved (+0xd4), as FUN_0044ae20 does. The cars are drawn by another (FUN_00446260),
+// and cast as the game draws them
 constexpr uint32_t SECTORS_DRAW = 0x00474ea0, OBJECT_DRAW = 0x00446080, NODES = 0x005b90c4, NODE_COUNT = 0x005b90c8,
                    SECTOR_OF = 0x0063c580, SECTOR_CAR = 0xddc, VIEWED_CAR = 0x006381a8;
 constexpr uint32_t NODE_SIZE = 0x70, NODE_OBJECT = 0x400, OBJECT_SIZE = 0x118;
@@ -183,10 +192,11 @@ struct TrackCorner { float p[3], u, v; };
 struct TrackFace { TrackCorner c[3]; uint32_t material, flags; bool clamp; };
 struct TrackNode {
     float lo[3], hi[3];
-    std::vector<TrackFace> faces;           // a sector's or an object's that stays where it is
+    std::vector<TrackFace> faces;           // its objects'
     std::vector<uint32_t> sees;             // a sector's: the nodes it lists
-    std::vector<uint32_t> objects;          // its objects that stay where they are
+    std::vector<uint32_t> objects;
     uint64_t was = 0;                       // ... where they were and their vertices, when read (node_now)
+    bool moves = false;                     // they are not where they were: read again each frame
 };
 std::vector<TrackNode> g_track;
 uint32_t g_track_at[2];                     // NODES and NODE_COUNT when it was read
@@ -201,6 +211,8 @@ constexpr uint32_t TRACK_CHECK_EVERY = 15; // views: how often what stays where 
 bool g_world_on;                            // in SECTORS_DRAW, with SUN SHADOWS in the screen's view
 double g_eye[3], g_eye_rows[9], g_lens[3];  // the camera in the world, and the lens (cx, cy, f)
 uint32_t g_object_now;                      // the object being drawn
+bool g_whole_now;                           // ... it is in g_whole: its polygons cast nothing
+std::vector<TrackFace> g_whole;             // the faces of what moves in this frame's world, whole
 RecompFn g_sectors_draw, g_object_draw;
 
 // where a node's objects are, how they are turned and their vertices
@@ -215,6 +227,52 @@ uint64_t node_now(const std::vector<uint32_t>& objects) {
     }
     return h;
 }
+// an object's faces, in the world
+void object_read(uint32_t ob, std::vector<TrackFace>& faces) {
+    const int nv = (int16_t)RD16(ob + 0x24), nt = (int16_t)RD16(ob + 0x26), nq = (int16_t)RD16(ob + 0x28);
+    const uint32_t vs = RD32(ob + 0x34), ts = RD32(ob + 0x3c), qs = RD32(ob + 0x40);
+    if (nv <= 0 || !vs) return;
+    auto fixed = [](uint32_t a) { return (int32_t)RD32(a) / 65536.0f; };
+    float rows[9], at0[3];
+    for (int k = 0; k < 9; ++k) rows[k] = fixed(ob + 0x7c + 4 * k);
+    for (int j = 0; j < 3; ++j) at0[j] = fixed(ob + 0xd4 + 4 * j);
+    auto face = [&](const uint32_t* at, int corners, uint32_t fl, uint32_t mat) {
+        if (!(fl & 8)) return;
+        for (int k = 0; k < corners; ++k) if (at[k] >= (uint32_t)nv) return;
+        const uint32_t uv = (fl & 4) && mat ? mat + 4 : 0;
+        if ((fl & 4) && mat) mat = RD32(mat);
+        TrackCorner c[4];
+        bool inside = true;
+        for (int k = 0; k < corners; ++k) {
+            float p[3];
+            for (int j = 0; j < 3; ++j) p[j] = fixed(vs + 12 * at[k] + 4 * j);
+            for (int j = 0; j < 3; ++j) c[k].p[j] = rows[3 * j] * p[0] + rows[3 * j + 1] * p[1] + rows[3 * j + 2] * p[2] + at0[j];
+            uint32_t u = uv ? RD32(uv + 8 * k) : 0, v = uv ? RD32(uv + 8 * k + 4) : 0;
+            std::memcpy(&c[k].u, &u, 4), std::memcpy(&c[k].v, &v, 4);
+            inside &= c[k].u >= -0.01f && c[k].u <= 1.01f && c[k].v >= -0.01f && c[k].v <= 1.01f;
+        }
+        for (int tri = 0; tri + 2 < corners; ++tri) {
+            TrackFace& f = faces.emplace_back();
+            f.c[0] = c[0], f.c[1] = c[tri + 1], f.c[2] = c[tri + 2];
+            f.material = mat, f.flags = fl & FACE_STATES;
+            f.clamp = inside || !(fl & 0x60000);    // (TEXTUREADDRESS: wrapped with 0x60000, tl_frame.c's rule)
+        }
+    };
+    for (int i = 0; ts && i < nt; ++i) {
+        const uint32_t r = ts + 28 * i, w = RD32(r + 0x14);
+        const uint32_t at[3] = {w & 0xffff, w >> 16, RD32(r + 0x18) & 0xffff};
+        face(at, 3, RD32(r + 0x10), RD32(r + 0xc));
+    }
+    for (int i = 0; qs && i < nq; ++i) {
+        const uint32_t r = qs + 36 * i, a = RD32(r + 0x14), b = RD32(r + 0x18);
+        const uint32_t at[4] = {a & 0xffff, a >> 16, b & 0xffff, b >> 16};
+        face(at, 4, RD32(r + 0xc), RD32(r + 0x10));
+    }
+}
+void node_read(TrackNode& t) {
+    t.faces.clear();
+    for (uint32_t ob : t.objects) object_read(ob, t.faces);
+}
 void track_read() {
     g_track.clear();
     g_track_objects.clear();
@@ -223,6 +281,7 @@ void track_read() {
     if (!nodes || n > 0x10000) return;
     g_track.resize(n);
     auto fixed = [](uint32_t a) { return (int32_t)RD32(a) / 65536.0f; };
+    size_t faces = 0;
     for (uint32_t s = 0; s < n; ++s) {
         const uint32_t node = nodes + s * NODE_SIZE, flags = RD32(node);
         TrackNode& t = g_track[s];
@@ -234,67 +293,25 @@ void track_read() {
         std::vector<uint32_t> objects;
         if (RD32(node + 4)) objects.push_back(RD32(node + 4));
         for (uint32_t k = 0, pieces = RD32(node + 0x10); pieces && k < RD32(node + 0xc) && k < 4096; ++k) objects.push_back(pieces + k * OBJECT_SIZE);
-        if (flags & 0xff) {                 // the sky and the rest: in the picture only
-            g_track_objects.insert(objects.begin(), objects.end());
-            continue;
-        }
-        for (uint32_t ob : objects) {
-            bool still = true;              // at 0 and not turned: its vertices are in the world
-            for (int j = 0; j < 3; ++j) still &= RD32(ob + 0xd4 + 4 * j) == 0;
-            for (int k = 0; k < 9; ++k) still &= (int32_t)RD32(ob + 0x7c + 4 * k) == (k % 4 ? 0 : 0x10000);
-            if (!still) continue;           // (as the game draws it)
-            g_track_objects.insert(ob);
-            t.objects.push_back(ob);
-            const int nv = (int16_t)RD16(ob + 0x24), nt = (int16_t)RD16(ob + 0x26), nq = (int16_t)RD16(ob + 0x28);
-            const uint32_t vs = RD32(ob + 0x34), ts = RD32(ob + 0x3c), qs = RD32(ob + 0x40);
-            if (nv <= 0 || !vs) continue;
-            auto face = [&](const uint32_t* at, int corners, uint32_t fl, uint32_t mat) {
-                if (!(fl & 8)) return;
-                for (int k = 0; k < corners; ++k) if (at[k] >= (uint32_t)nv) return;
-                const uint32_t uv = (fl & 4) && mat ? mat + 4 : 0;
-                if ((fl & 4) && mat) mat = RD32(mat);
-                TrackCorner c[4];
-                bool inside = true;
-                for (int k = 0; k < corners; ++k) {
-                    for (int j = 0; j < 3; ++j) c[k].p[j] = fixed(vs + 12 * at[k] + 4 * j);
-                    uint32_t u = uv ? RD32(uv + 8 * k) : 0, v = uv ? RD32(uv + 8 * k + 4) : 0;
-                    std::memcpy(&c[k].u, &u, 4), std::memcpy(&c[k].v, &v, 4);
-                    inside &= c[k].u >= -0.01f && c[k].u <= 1.01f && c[k].v >= -0.01f && c[k].v <= 1.01f;
-                }
-                for (int tri = 0; tri + 2 < corners; ++tri) {
-                    TrackFace& f = t.faces.emplace_back();
-                    f.c[0] = c[0], f.c[1] = c[tri + 1], f.c[2] = c[tri + 2];
-                    f.material = mat, f.flags = fl & FACE_STATES;
-                    f.clamp = inside || !(fl & 0x60000);    // (TEXTUREADDRESS: wrapped with 0x60000, tl_frame.c's rule)
-                }
-            };
-            for (int i = 0; ts && i < nt; ++i) {
-                const uint32_t r = ts + 28 * i, w = RD32(r + 0x14);
-                const uint32_t at[3] = {w & 0xffff, w >> 16, RD32(r + 0x18) & 0xffff};
-                face(at, 3, RD32(r + 0x10), RD32(r + 0xc));
-            }
-            for (int i = 0; qs && i < nq; ++i) {
-                const uint32_t r = qs + 36 * i, a = RD32(r + 0x14), b = RD32(r + 0x18);
-                const uint32_t at[4] = {a & 0xffff, a >> 16, b & 0xffff, b >> 16};
-                face(at, 4, RD32(r + 0xc), RD32(r + 0x10));
-            }
-        }
+        g_track_objects.insert(objects.begin(), objects.end());
+        if (flags & 0xff) continue;         // the sky and the rest: in the picture only
+        t.objects = std::move(objects);
+        node_read(t);
+        t.was = node_now(t.objects);
+        faces += t.faces.size();
     }
-    size_t faces = 0;
-    for (TrackNode& t : g_track) t.was = node_now(t.objects), faces += t.faces.size();
     std::printf("SUN SHADOWS: the track, %u nodes, %zu triangles\n", n, faces);
 }
 // A node whose objects have moved, been turned or changed their vertices (the sea's waves, Mexico's
-// lava, the Universal Studios shark) is drawn into the shadow map as the game draws it from then on
+// lava, the Universal Studios shark) is read again each frame from then on (track_cast)
 void track_check() {
     for (uint32_t s = 0; s < g_track.size(); ++s) {
         TrackNode& t = g_track[s];
-        if (t.objects.empty() || node_now(t.objects) == t.was) continue;
+        if (t.moves || t.objects.empty() || node_now(t.objects) == t.was) continue;
         char name[33] = {};                 // (the node's, from +0x4c)
         for (int k = 0; k < 32; ++k) name[k] = (char)g_guest[RD32(NODES) + s * NODE_SIZE + 0x4c + k];
         std::printf("SUN SHADOWS: %s moves\n", name);
-        for (uint32_t ob : t.objects) g_track_objects.erase(ob);
-        t.objects.clear(), t.faces.clear();
+        t.moves = true;
     }
 }
 
@@ -306,26 +323,28 @@ constexpr uint32_t POLYGON_DRAW = 0x1000c0a0, LATER_KEPT = 0x10106f30, LATER_SIZ
                    LATER_CLEARS = 0x1019d338, LATER_COUNT = 0x1019d330;
 RecompFn g_polygon_draw;
 uint32_t g_later_objects[LATER_ROOM], g_later_frames[LATER_ROOM];
-bool g_later_cars[LATER_ROOM];
+bool g_later_cars[LATER_ROOM], g_later_whole[LATER_ROOM];
 bool g_car_now;                             // the polygons drawn now are a car's (project_noted)
-struct { bool on; uint32_t object, material, flags; bool car; } g_polygon;    // the one the renderer draws
+struct { bool on; uint32_t object, material, flags; bool car, whole; } g_polygon;    // the one the renderer draws
 void polygon_drawn(Ctx* c) {
     const uint32_t d = g_view_delta, corners = RD32(c->esp + 4), material = RD32(c->esp + 16), raw = RD32(c->esp + 12);
     uint32_t flags = raw;
     if (RD32(LATER_CLEARS + d) && (flags & 0x30) == 0x30) flags &= ~0x20u;
     uint32_t n = RD32(LATER_COUNT + d), object = g_object_now;
     if ((flags & 0x20) && !(flags & 0x80) && !RD32(DRAWING_LATER + d)) {          // kept for later
-        if (n < LATER_ROOM) g_later_objects[n] = object, g_later_frames[n] = g_view_frame, g_later_cars[n] = g_car_now;
+        if (n < LATER_ROOM)
+            g_later_objects[n] = object, g_later_frames[n] = g_view_frame, g_later_cars[n] = g_car_now, g_later_whole[n] = g_whole_now;
         return g_polygon_draw(c);
     }
-    bool car = g_car_now;
+    bool car = g_car_now, whole = g_whole_now;
     if (corners >= LATER_KEPT + d && corners < LATER_KEPT + d + LATER_ROOM * LATER_SIZE && (corners - LATER_KEPT - d) % LATER_SIZE == 0) {
         const uint32_t k = (corners - LATER_KEPT - d) / LATER_SIZE;
         object = g_later_frames[k] == g_view_frame ? g_later_objects[k] : 0;
         car = g_later_frames[k] == g_view_frame && g_later_cars[k];
+        whole = g_later_frames[k] == g_view_frame && g_later_whole[k];
     }
     const auto had = g_polygon;
-    g_polygon = {true, object, material, raw & FACE_STATES, car};
+    g_polygon = {true, object, material, raw & FACE_STATES, car, whole};
     g_polygon_draw(c);
     g_polygon = had;
 }
@@ -340,13 +359,18 @@ void project_noted(Ctx* c) {
     g_project(c);
 }
 
-// (the sky, drawn before SECTORS_DRAW, too)
+// (the sky, drawn before SECTORS_DRAW, too). What is not the track's is read now, in the view or not:
+// an animated scene's part is on the stack only until it returns
 void object_drawn(Ctx* c) {
     if (!g_shadows) return g_object_draw(c);
-    uint32_t was = g_object_now;
+    const uint32_t was = g_object_now;
+    const bool was_whole = g_whole_now;
     g_object_now = RD32(c->esp + 4);
+    g_whole_now = g_world_on && g_object_now && !g_track.empty() && !g_track_objects.count(g_object_now);
+    if (g_whole_now) object_read(g_object_now, g_whole);
     g_object_draw(c);
     g_object_now = was;
+    g_whole_now = was_whole;
 }
 
 // A material's texture (RenderD3D5's, FUN_10008f10: the material is its number, 0x2c bytes each from
@@ -388,48 +412,51 @@ const FaceState* face_state(const TrackFace& f) {
     return &(g_guessed_states[key] = st);
 }
 
-// the sector's nodes, and those it lists, into the shadow map
+// the sector's nodes, those it lists and what moves in the world, into the shadow map
 void track_cast(uint32_t sector) {
     static std::map<std::pair<const FaceState*, bool>, std::vector<TLVert>> by_state;
     for (auto& [k, v] : by_state) v.clear();
     const double* r = g_eye_rows;
     const double far2 = (double)TL_CASTER_RANGE * TL_CASTER_RANGE;
+    auto face = [&](const TrackFace& f) {
+        double at[3][3], nearest = 1e30;
+        for (int k = 0; k < 3; ++k) {
+            const float* w = f.c[k].p;
+            double d[3] = {w[0] - g_eye[0], w[1] - g_eye[1], w[2] - g_eye[2]};
+            nearest = std::min(nearest, d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            at[k][0] = -(d[0] * r[0] + d[1] * r[1] + d[2] * r[2]);      // in the view: x right, y up, z ahead
+            at[k][1] = d[0] * r[3] + d[1] * r[4] + d[2] * r[5];
+            at[k][2] = d[0] * r[6] + d[1] * r[7] + d[2] * r[8];
+        }
+        if (nearest > far2) return;
+        const FaceState* st = face_state(f);
+        if (!st) return;
+        std::vector<TLVert>& v = by_state[{st, f.clamp}];
+        for (int k = 0; k < 3; ++k) {
+            double x = at[k][0], y = at[k][1], z = at[k][2];
+            if (std::abs(z) < 0.01) z = z < 0 ? -0.01 : 0.01;
+            TLVert& o = v.emplace_back();
+            o.x = (float)(g_lens[0] + g_lens[2] * x / z), o.y = (float)(g_lens[1] - g_lens[2] * y / z);
+            o.z = 0.5f, o.rhw = (float)(1.0 / z);
+            o.color = 0xffffffffu, o.specular = 0, o.u = f.c[k].u, o.v = f.c[k].v;
+        }
+    };
     auto node = [&](uint32_t s) {
         if (s >= g_track.size()) return;
-        const TrackNode& t = g_track[s];
+        TrackNode& t = g_track[s];
         double near2 = 0;
         for (int j = 0; j < 3; ++j) {
             double d = std::max({0.0, t.lo[j] - g_eye[j], g_eye[j] - t.hi[j]});
             near2 += d * d;
         }
         if (near2 > far2) return;
-        for (const TrackFace& f : t.faces) {
-            const FaceState* st = face_state(f);
-            if (!st) continue;
-            double at[3][3], nearest = 1e30;
-            for (int k = 0; k < 3; ++k) {
-                const float* w = f.c[k].p;
-                double d[3] = {w[0] - g_eye[0], w[1] - g_eye[1], w[2] - g_eye[2]};
-                nearest = std::min(nearest, d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-                at[k][0] = -(d[0] * r[0] + d[1] * r[1] + d[2] * r[2]);      // in the view: x right, y up, z ahead
-                at[k][1] = d[0] * r[3] + d[1] * r[4] + d[2] * r[5];
-                at[k][2] = d[0] * r[6] + d[1] * r[7] + d[2] * r[8];
-            }
-            if (nearest > far2) continue;
-            std::vector<TLVert>& v = by_state[{st, f.clamp}];
-            for (int k = 0; k < 3; ++k) {
-                double x = at[k][0], y = at[k][1], z = at[k][2];
-                if (std::abs(z) < 0.01) z = z < 0 ? -0.01 : 0.01;
-                TLVert& o = v.emplace_back();
-                o.x = (float)(g_lens[0] + g_lens[2] * x / z), o.y = (float)(g_lens[1] - g_lens[2] * y / z);
-                o.z = 0.5f, o.rhw = (float)(1.0 / z);
-                o.color = 0xffffffffu, o.specular = 0, o.u = f.c[k].u, o.v = f.c[k].v;
-            }
-        }
+        if (t.moves) node_read(t);
+        for (const TrackFace& f : t.faces) face(f);
     };
     node(sector);
     if (sector < g_track.size())
         for (uint32_t s : g_track[sector].sees) node(s);
+    for (const TrackFace& f : g_whole) face(f);
     for (auto& [k, v] : by_state)
         if (!v.empty())
             d3d_world_cast(v.data(), (unsigned)v.size(), k.first->key, k.first->flags | (k.second ? TL_CLAMP : 0u), k.first->aref, k.first->tex);
@@ -494,6 +521,7 @@ void sectors_drawn(Ctx* c) {
         }
     }
     g_world_on = on;
+    if (on) g_whole.clear();
     g_object_now = 0;
     g_sectors_draw(c);
     if (g_world_on) {
@@ -975,7 +1003,7 @@ void modules_track_finish(bool present) {
     g_cast_sector = NO_SECTOR;
 }
 bool modules_polygon_car() { return g_polygon.on && g_polygon.car; }
-bool modules_polygon_track() { return g_polygon.on && g_polygon.object && g_track_objects.count(g_polygon.object); }
+bool modules_polygon_track() { return g_polygon.on && g_polygon.object && (g_polygon.whole || g_track_objects.count(g_polygon.object)); }
 void modules_polygon_states(unsigned key, unsigned flags, float aref, uint64_t tex) {
     if (!g_polygon.on || !g_shadows || g_track.empty()) return;
     const FaceState st = {key, flags & ~(unsigned)(TL_CASTER_ONLY | TL_NO_CAST | TL_CLAMP), aref, tex};
