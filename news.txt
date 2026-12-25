@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[10] 2026-12-26
+- Fixed the error message and save\log.txt, which were missing when Nico SB was started from NicoLauncher. If a race closed on you without a word, it should now tell you why: please attach that file to your report.
+
 [9] 2026-12-26
 - Fixed the shadow of the Nevada bridge, which vanished from the road as you drove up to it. Everything that moves around the tracks now keeps its whole shadow.
 
