@@ -183,9 +183,13 @@ static int play(const std::string& game, const std::string& save, const std::str
 // MAIN MENU and RESTART NOW start again (`append`)
 static void console(bool need, const std::string& log, bool append) {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
-    if (out && out != INVALID_HANDLE_VALUE) return;
+    bool given = out && out != INVALID_HANDLE_VALUE;
+    DWORD type = given ? GetFileType(out) : FILE_TYPE_UNKNOWN, mode;
+    if (type == FILE_TYPE_DISK || type == FILE_TYPE_PIPE || (given && GetConsoleMode(out, &mode))) return;
+    // NicoLauncher gives it NUL, where nobody reads them: as none at all (Nico SB #27)
+    bool nul = type == FILE_TYPE_CHAR;
     FILE* f;
-    if (AttachConsole(ATTACH_PARENT_PROCESS) || (need && AllocConsole())) {
+    if ((!nul && AttachConsole(ATTACH_PARENT_PROCESS)) || (need && AllocConsole())) {
         freopen_s(&f, "CONOUT$", "w", stdout);
         freopen_s(&f, "CONOUT$", "w", stderr);
         return;
@@ -193,8 +197,14 @@ static void console(bool need, const std::string& log, bool append) {
     std::error_code ec;
     std::filesystem::path path = std::filesystem::u8path(log);
     std::filesystem::create_directories(path.parent_path(), ec);
-    if (_wfreopen_s(&f, path.c_str(), append ? L"a" : L"w", stdout)) return;
-    _wfreopen_s(&f, path.c_str(), L"a", stderr);
+    // Both add to it, and it stays open to others (the _s ones lock it): the program started again
+    // opens it while this one still has it
+    if (!append) std::filesystem::remove(path, ec);
+    if (!_wfreopen(path.c_str(), L"a", stdout)) return;
+    _wfreopen(path.c_str(), L"a", stderr);
+    // (nor does that one get what we were given, already closed)
+    SetStdHandle(STD_OUTPUT_HANDLE, nullptr);
+    SetStdHandle(STD_ERROR_HANDLE, nullptr);
     // each line in the file at once, so a crash loses none (SPB_API_TRACE's thousands a second: buffered)
     if (!std::getenv("SPB_API_TRACE")) setvbuf(stdout, nullptr, _IONBF, 0);
     setvbuf(stderr, nullptr, _IONBF, 0);
