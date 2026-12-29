@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[12] 2026-12-30
+- Fixed the far scenery that went missing and left smears in the background, as in Nevada, when the graphics options of the original game were set to draw less far. The enhanced edition now always draws as far as the game can.
+
 [11] 2026-12-30
 - Fixed a crash at the start of a race, or at any moment in it, on very fast PCs.
 - Leaving 1998 ORIGINAL with the game's own EXIT no longer shows an error.
