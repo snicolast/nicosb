@@ -66,6 +66,14 @@ FIXES = {
     # they are drawn at any distance, as the original already drew them past 181 m; the
     # view's test (FUN_0044afa0) still leaves out what is not in sight.
     ("SpeedBusters.exe", 0x00474f72): (b"\x7d\x16", b"\x90\x90"),
+    # FUN_00477fa0, the frame clock: how long the frame before took, in 1/65536 s, from a
+    # clock of whole milliseconds. A frame shorter than 0x222 (1/120 s) Sleeps the rest and
+    # looks again, but not one of 0 (both looks in the same millisecond): that 0 went on to
+    # the cars (FUN_00433d00, FUN_0042c7e0), which divide by it, and the game closed as the
+    # race began or at any time in it, on PCs that make a frame in under 1 ms (issues 27
+    # and 28, a 7900X and a 9950X3D; found by reading the code, not seen here). Its jle is
+    # made a jl: a frame of 0 waits as any other short one.
+    ("SpeedBusters.exe", 0x00478041): (b"\x7e\x57", b"\x7c\x57"),
 }
 
 

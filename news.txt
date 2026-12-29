@@ -11,6 +11,10 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[11] 2026-12-30
+- Fixed a crash at the start of a race, or at any moment in it, on very fast PCs.
+- Leaving 1998 ORIGINAL with the game's own EXIT no longer shows an error.
+
 [10] 2026-12-26
 - Fixed the error message and save\log.txt, which were missing when Nico SB was started from NicoLauncher. If a race closed on you without a word, it should now tell you why: please attach that file to your report.
 
