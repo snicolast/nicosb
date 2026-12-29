@@ -204,6 +204,12 @@ void test_picture() {
 // The game's settings that SPB.ini's [GRAPHICS] gives (read by 0x464920):
 // 0x2000 is USE_16x9, looked at for each race frame (0x475900)
 constexpr uint32_t GAME_GRAPHICS = 0x005f4690, GAME_16X9 = 0x2000;
+// How far the game draws, 16.16 metres, from SPB.ini's VisibilityRange (0 to 3: 280, 370, 580 and
+// 1000 m, 0x46b720). A race takes it into its view (0x47b340) and the renderer leaves out each polygon
+// past it (0x1000cfc7), but not the sky: with less than the most, Nevada's cliffs are missing across the
+// lake and what is behind them is not drawn, so the frame before stays there (Nico SB #28). Our menus
+// do not have it, so the enhanced edition always draws as far as the game can
+constexpr uint32_t GAME_RANGE = 0x004bc938, FARTHEST = 1000u << 16;
 std::atomic<int> g_wide{-1};
 std::atomic<float> g_widest{16.0f / 9.0f};      // d3d_shape's
 std::atomic<bool> g_hud_43, g_hud_square;
@@ -345,8 +351,10 @@ void d3d_present(const Surface& back) {
     pace();
     double paced = seconds_now();
     vulkan();
-    if (int wide = g_wide; wide >= 0)
+    if (int wide = g_wide; wide >= 0) {     // (not 1998 ORIGINAL: as its SPB.ini says)
         WR32(GAME_GRAPHICS, wide ? RD32(GAME_GRAPHICS) | GAME_16X9 : RD32(GAME_GRAPHICS) & ~GAME_16X9);
+        WR32(GAME_RANGE, FARTHEST);
+    }
     modules_track_finish(true);
     modules_hud_place();
     cursor_over(back);
