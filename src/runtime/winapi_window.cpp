@@ -267,6 +267,13 @@ void SendMessageA_(Ctx* c) {
     }
     guest_check_stop();
 }
+void SendMessageCallbackA_(Ctx* c) {
+    // (window, message, wparam, lparam, callback, data): sent without waiting for the answer. The
+    // engine's thread ends with it (0x482c80: WM_CLOSE, no callback), after the game's own EXIT
+    if (ARG(4)) throw GuestStop(false, "SendMessageCallbackA with a callback is not implemented");
+    HWND h = real_window(ARG(0));
+    c->eax = h && PostMessageW(h, ARG(1), ARG(2), (LPARAM)ARG(3)) ? 1 : 0;
+}
 void DefWindowProcA_(Ctx* c) {
     // Only for what the game's procedure had no answer to
     uint32_t m = ARG(1);
@@ -346,6 +353,7 @@ const ApiDef WINDOW[] = {
     {"USER32", "PostMessageA", 4, PostMessageA_},
     {"USER32", "PostThreadMessageA", 4, PostThreadMessageA_},
     {"USER32", "SendMessageA", 4, SendMessageA_},
+    {"USER32", "SendMessageCallbackA", 6, SendMessageCallbackA_},
     {"USER32", "DefWindowProcA", 4, DefWindowProcA_},
     {"USER32", "SetTimer", 4, SetTimer_},
     {"USER32", "KillTimer", 2, KillTimer_},
