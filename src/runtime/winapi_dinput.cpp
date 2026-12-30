@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "ffb_model.h"
 #include "force_effects.h"
@@ -190,6 +191,7 @@ constexpr uint32_t START = 0x007897c0, STOP = 0x007897c4;
 constexpr uint32_t DEVICE = PLAYER + 4, BLOCK = PLAYER + 0x0c;
 constexpr uint32_t MAKE_BLOCK = 0x0041b940, CARS = 0x00638440;
 bool g_forces;                                      // the car's are being taken
+bool g_racing, g_raced;                             // the player's race is on (with forces or without); but for the pause
 
 bool ffb_log() {
     static const bool on = std::getenv("SPB_FFB_LOG") != nullptr;
@@ -202,16 +204,19 @@ void start_forces(Ctx* c) {
     const uint32_t from = RD32(c->esp - 4);
     if (from >= 0x004704b0 && from < 0x00470500) {
         g_forces = RD32(DEVICE) != 0;
+        g_racing = g_raced;
         return;
     }
     WR32(DEVICE, 0);                                // (what it had was the last race's)
-    g_forces = false;
+    g_forces = g_racing = g_raced = false;
     // The game keeps TRANSMISSION (menu.dll's 0x682f2, the options' 0x7492) in the player's flags
     // when the race is set up (0x4735d0), but the car's gearbox is made automatic all the same
     // (0x490b10) and nothing makes it manual after: our menu's MANUAL is done here
     if (uint32_t box = game_manual_told() == 1 ? gearbox() : 0) g_guest[box + 0x20] = 0;
     uint32_t who = (RD32(0x004f9a24) - 0x004f9a28) / 0x250, options = RD32(0x005affc4);
-    if (who >= 8 || RD32(CARS + 0x168 * who + 4) != PLAYER || !options) return;
+    if (who >= 8 || RD32(CARS + 0x168 * who + 4) != PLAYER) return;
+    g_racing = g_raced = true;
+    if (!options) return;
     if (!g_ours.steer) make_ours();
     static const uint32_t list = guest_malloc(4, true);
     WR32(list, g_our_device);
@@ -240,7 +245,7 @@ void start_forces(Ctx* c) {
 void stop_forces(Ctx* c) {
     c->eax = 0;
     force_stop_all();
-    g_forces = false;
+    g_forces = g_racing = false;
     const uint32_t from = RD32(c->esp - 4);
     if (from < 0x00470420 || from >= 0x004704b0) WR32(DEVICE, 0);     // not the pause: the race is over
 }
@@ -284,9 +289,49 @@ float grip_of(uint32_t kind) { return kind >= 10 ? 0.0f : (float)(int32_t)RD32(0
 static_assert((int)Ground::AIR == (int)FfbGround::AIR && (int)Ground::SNOW == (int)FfbGround::SNOW);
 FfbGround ffb_ground(Ground g) { return (FfbGround)(int)g; }
 
-void take_forces() {
+// FFB MODE ENHANCED: a step of the model for each of the car's, its force for the wheel. The pause
+// and the menus read the controls without one: the car has then neither moved nor asked for its
+// commands (driven). b: the force block, 0 when this car or this track has none (no hits, a road)
+void step_model(uint32_t b, bool driven) {
+    static double last_x = 1e30, last_y = 1e30;
+    static uint32_t last_dt;
+    const uint32_t car = g_racing ? players_car() : 0;
+    // The step the car's last move was made with: the game's own frame time, 1/65536 s
+    constexpr uint32_t FRAME_DT = 0x0066c87c;
+    const uint32_t dt = std::exchange(last_dt, RD32(FRAME_DT));
+    if (!car || !wheel_ffb_enhanced()) {
+        g_model.reset(), g_events = FfbEvents{};
+        return;
+    }
+    auto f = [&](uint32_t at) { return (int32_t)RD32(car + at) / 65536.0; };
+    FfbCar c;
+    c.x = f(0x3f0), c.y = f(0x3f4), c.z = (float)f(0x3f8);
+    const bool moved = c.x != last_x || c.y != last_y;
+    last_x = c.x, last_y = c.y;
+    if (!driven && (!moved || !b)) {
+        if (!car_driven()) g_events = FfbEvents{};      // (nothing kept for after a pause)
+        return;
+    }
+    if (dt) c.dt = (float)dt / 65536.0f;
+    c.ahead_x = (float)f(0x3fc), c.ahead_y = (float)f(0x400), c.ahead_z = (float)f(0x404);
+    c.left_z = (float)f(0x410);
+    c.speed = (float)f(0x474);
+    c.lock = f(0x0c) > 0.05 ? (float)f(0x0c) : 0.349f;
+    const WheelLive& w = wheel_live();
+    c.steer = w.steer, c.gas = w.gas, c.brake = w.brake;
+    for (int i = 0; b && i < 4; i++) {
+        const uint32_t kind = RD32(b + 0x50 + 0x14 * i);
+        c.ground[i] = ffb_ground(ground_of(kind));
+        c.grip[i] = grip_of(kind);
+    }
+    ffb_model_publish(g_model.step(c, g_events, wheel_ffb_tuning()));
+    g_events = FfbEvents{};
+}
+
+// driven: the car has asked for its commands since the last time
+void take_forces(bool driven) {
     if (!g_forces || !RD32(DEVICE)) {
-        g_model.reset();
+        step_model(0, driven);
         return;
     }
     const uint32_t b = RD32(BLOCK);
@@ -321,7 +366,7 @@ void take_forces() {
             play("landing", Force::LANDING, {E::SINE, 0.8f, 0.166666, 0.8, 0.1, 0.7, 1.0f, 0}, of10000(0x188), 1);
         g_events.landing = std::max(g_events.landing, of10000(0x188)), g_events.crash_landing |= RD32(b + 0x184) == 5;
     }
-    if (taken(0x168, 1)) force_stop(Force::SCRAPE), g_events.scrape_off = true;
+    if (taken(0x168, 1)) force_stop(Force::SCRAPE), g_events.scrape_off = true, g_events.scrape_on = false;
     if (taken(0x168, 4)) {
         // For a wheel only its side counts (0x10003aa0)
         float side = std::sin((float)(int32_t)RD32(b + 0x170) * 0.01745329f) < 0 ? -1.0f : 1.0f, gain = of10000(0x174);
@@ -347,30 +392,8 @@ void take_forces() {
         auto f = [&](uint32_t at) { return (int32_t)RD32(car + at) / 65536.0; };
         pad_rumble_ground({ground_of(RD32(b + 0x50)), ground_of(RD32(b + 0x64)), ground_of(RD32(b + 0x78)), ground_of(RD32(b + 0x8c))});
         pad_rumble_car(f(0x3f0), f(0x3f4), (float)f(0x3fc), (float)f(0x400), (float)f(0x474));
-        // FFB MODE ENHANCED: a step of the model each time the car has moved (a physics step;
-        // the pause and the menus read the controls without one), its force for the wheel
-        static double last_x = 1e30, last_y = 1e30;
-        const double x = f(0x3f0), y = f(0x3f4);
-        if (wheel_ffb_enhanced() && (x != last_x || y != last_y)) {
-            FfbCar c;
-            c.x = x, c.y = y, c.z = (float)f(0x3f8);
-            c.ahead_x = (float)f(0x3fc), c.ahead_y = (float)f(0x400), c.ahead_z = (float)f(0x404);
-            c.left_z = (float)f(0x410);
-            c.speed = (float)f(0x474);
-            c.lock = f(0x0c) > 0.05 ? (float)f(0x0c) : 0.349f;
-            const WheelLive& w = wheel_live();
-            c.steer = w.steer, c.gas = w.gas, c.brake = w.brake;
-            for (int i = 0; i < 4; i++) {
-                const uint32_t kind = RD32(b + 0x50 + 0x14 * i);
-                c.ground[i] = ffb_ground(ground_of(kind));
-                c.grip[i] = grip_of(kind);
-            }
-            ffb_model_publish(g_model.step(c, g_events, wheel_ffb_tuning()));
-            g_events = FfbEvents{};
-        }
-        last_x = x, last_y = y;
-        if (!wheel_ffb_enhanced()) g_model.reset(), g_events = FfbEvents{};
     }
+    step_model(b, driven);
     // Not taken: SkyAndIce_FX (b + 194), a damper below 0, which Sega Rally 2 Native's wheel
     // does not have, and Acceleration_FX (b + 19c), only for joysticks
 }
@@ -384,11 +407,12 @@ void drive_with_inputs() {
     // in what 0x465550 leaves in one of them that nothing else looks at
     constexpr uint32_t ASKED = 0x5b;
     uint32_t mark = command(REVERSE);
-    if (RD32(mark) != ASKED) g_driven = GetTickCount();
+    const bool driven = RD32(mark) != ASKED;
+    if (driven) g_driven = GetTickCount();
     WR32(mark, ASKED);
 
     log_car();
-    take_forces();
+    take_forces(driven);
     Inputs in = inputs_now();
     uint32_t left = command(LEFT), right = command(RIGHT);
     if (!in.connected) {

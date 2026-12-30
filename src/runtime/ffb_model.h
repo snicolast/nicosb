@@ -19,6 +19,7 @@ enum class FfbGround : uint8_t { ROAD, WORN_ROAD, ROUGH, DIRT, GRAVEL, GRASS, SO
 
 // One physics step of the player's car, from the game's car object (winapi_dinput.cpp)
 struct FfbCar {
+    float dt = 1 / 60.0f;           // the step's length, s
     double x = 0, y = 0;            // position on the ground, m (z is up)
     float z = 0;                    // height, m
     float ahead_x = 0, ahead_y = 0, ahead_z = 0;   // the car's axis ahead (unit)
@@ -32,7 +33,7 @@ struct FfbCar {
 };
 
 // The game's own events this step (the force block, winapi_dinput.cpp): their strengths
-// 0..1 as the game gives them, their side + from the right (the game's: it turns the wheel left)
+// 0..1 as the game gives them (a scrape both off and on: one ended, then another began), their side + from the right (the game's: it turns the wheel left)
 struct FfbEvents {
     float bump = 0;                             // Shock_FX
     float landing = 0;                          // SmallLanding_FX / CrashLanding_FX
@@ -66,13 +67,18 @@ private:
     bool have_ = false;
     double x_ = 0, y_ = 0;
     float heading_ = 0, path_ = 0, z_ = 0, vz_ = 0, roll_ = 0, roll_rate_ = 0;
-    unsigned frames_ = 0;
+    unsigned beats_ = 0;            // 60ths of a second (the shakes' sides), and what is over
+    float beat_ = 0;
     uint32_t seed_ = 12345;
     float load_ = 1, sat_ = 0, turn_ = 0, bend_ = 0;   // (turn_: the yaw a metre, rad)
-    float wander_ = 0, wander_to_ = 0, phase_ = 0, bump_ = 0;
+    float wander_ = 0, wander_to_ = 0, wander_left_ = 0, phase_ = 0, bump_ = 0;
+    // The jolts, looked at 60 times a second at most
+    bool looked_ = false;
+    float since_look_ = 0, bumped_ = 0, vertical_ = 0;
     // Impacts: a jolt, a pull held then let go, a rattle, a scrape along a wall, a landing's thump
     float impact_ = 0, impact_target_ = 0, rattle_ = 0, scrape_ = 0, scrape_side_ = 0, thump_ = 0, gear_ = 0;
-    int impact_hold_ = 0, jolt_frames_ = 0, landed_ = -1, air_ = 0, cool_ = 0, nitro_ = -1;
+    float impact_hold_ = 0, cool_ = 0;                        // s left
+    float jolt_ = -1, landed_ = -1, air_ = 0, nitro_ = -1;    // s since (-1: none)
     bool scraping_ = false;
     float last_hit_ = 0;
 };
