@@ -143,6 +143,8 @@ void modules_thread(Ctx* c, uint32_t reason);               // DLL_THREAD_ATTACH
 void modules_sync_monitor(int every, double refresh);
 // The championship's opponents start each race with all their wheels (not in 1998 ORIGINAL)
 void modules_wheels_back(bool on);
+// The cars are drawn with their tyres on the road (not in 1998 ORIGINAL, where they are a little over it)
+void modules_cars_on_road(bool on);
 // A view drawn since the last call was the game's 16:9, letterboxed in its 4:3 frame: the shape it
 // was given (16:9, or wider with modules_view_shape); 0 if none (and forgets it)
 float modules_view_wide();
