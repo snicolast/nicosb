@@ -33,9 +33,9 @@ to = "third_party/downloads/SDL3-3.4.18.tar.gz"
 # URL and SHA256 as third_party/deps.txt (tools/pin_pack.py writes both)
 [[fetch]]
 name = "HD pack"
-url = "https://github.com/snicolast/nicohdpacks/releases/download/nicosb-077d4b4/nicosb.zip"
-sha256 = "ed11a495e770426090ebe3fccee6a39a3d6ab27c7cfe22b8ab323fe2c84c3403"
-to = "third_party/downloads/nicosb-077d4b4.zip"
+url = "https://github.com/snicolast/nicohdpacks/releases/download/nicosb-ddd33bf/nicosb.zip"
+sha256 = "e06cf65b5effdab5fde421d7047f0b43580c9bbca6cb145766802eba799c647f"
+to = "third_party/downloads/nicosb-ddd33bf.zip"
 
 # The disassembler the translator reads the game's code with (capstone, from
 # PyPI): the launcher's Python has no packages, so its wheel is unpacked into

@@ -103,10 +103,17 @@ def shown(b, dx=0, dy=0):
     return max(x0, x0 * f), max(y0, y0 * f), min(x1, (x1 - 1) * f), min(y1, (y1 - 1) * f)
 
 
+# The panels, each the whole of what the game takes for it (its track files' rectangles of the
+# sheet): RADAR and LAST / BEST one right under the other. They were drawn 5 pixels taller and
+# lower, so the game, which takes LAST / BEST from y 128, showed RADAR's bottom frame over it, and
+# RADAR without it (Sergi 2026-12-31)
+RADAR, LAST_BEST = (0, 82, 134, 128), (0, 128, 134, 174)
+MIN, MPH = (135, 100, 181, 116), (135, 116, 167, 132)
+
 GOLD = [   # the panels' words
-    ("RADAR", 27, 86, 99, 104), ("Kmh", 78, 111, 107, 123),
-    ("LAST", 9, 137, 50, 152), ("BEST", 9, 154, 49, 169), ("Kmh", 94, 139, 122, 151), ("Kmh", 95, 156, 123, 168),
-    ("MIN", 138, 103, 168, 117), ("Mph", 138, 121, 167, 135),
+    ("RADAR", 27, 87, 101, 103), ("Kmh", 77, 109, 108, 120),
+    ("LAST", 9, 137, 51, 150), ("BEST", 9, 154, 50, 167), ("Kmh", 93, 138, 124, 149), ("Kmh", 94, 155, 125, 166),
+    ("MIN", 137, 102, 170, 114), ("Mph", 138, 119, 166.5, 131.5),
 ]
 
 
@@ -242,12 +249,12 @@ def metal(d, xy, width, radius, corners):
 def panels(sheet):
     d = ImageDraw.Draw(sheet)
     # RADAR, and LAST / BEST: black, a metal frame, the right side rounded
-    for y0, y1 in ((82, 133), (133, 175)):
-        d.rounded_rectangle(box(0, y0, 134, y1), radius=16 * K, fill=(0, 0, 0, 255), corners=(False, True, True, False))
-        metal(d, (0, y0, 134, y1), 5, 16, (False, True, True, False))
+    for b in (RADAR, LAST_BEST):
+        d.rounded_rectangle(box(*b), radius=16 * K, fill=(0, 0, 0, 255), corners=(False, True, True, False))
+        metal(d, b, 5, 16, (False, True, True, False))
     # MIN and Mph on black
-    d.rectangle(box(135, 100, 181, 120), fill=(0, 0, 0, 255))
-    d.rectangle(box(135, 120, 167, 136), fill=(0, 0, 0, 255))
+    d.rectangle(box(*MIN), fill=(0, 0, 0, 255))
+    d.rectangle(box(*MPH), fill=(0, 0, 0, 255))
     # the black box with rounded ends, and the frame pieces the HUD's boxes are made of
     d.rounded_rectangle(box(5, 180, 196, 255), radius=14 * K, fill=(0, 0, 0, 255))
     # (the minimap's box takes its sides from the first: its left side is at x 234, 5 wide, its
