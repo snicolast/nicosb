@@ -11,9 +11,6 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
-[13] 2027-01-01
-- Championship: opponents no longer start a race with wheels missing. One that lost them in the race before and could not pay the repair, as in the 1998 original, now starts with damaged wheels instead. Wheels can still come off during a race, and 1998 ORIGINAL stays as it was.
-
 [12] 2026-12-30
 - Fixed the far scenery that went missing and left smears in the background, as in Nevada, when the graphics options of the original game were set to draw less far. The enhanced edition now always draws as far as the game can.
 
