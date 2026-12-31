@@ -673,6 +673,31 @@ void frame_clock(Ctx* c) {
     stats_frame();
 }
 
+// The damage each car starts a race with (0x47aca0, once its cars are made). In a championship (the
+// low 3 bits of 0x5f42d0: 3) that is what it ended the race before with, less what was repaired: 12
+// bytes of its entry (0x4f9a28, 0x250 each; from its 0x240), 8 parts of the body and the 4 wheels, a
+// wheel's 0 whole, 1 damaged and 2 come off, which is not drawn. An opponent repairs what its money
+// pays (0x468800), so one that had lost its wheels and was short of it started the next race without
+// them, which looks like a mistake of ours (Sergi, 2026-12-31). In the enhanced edition a wheel that
+// came off is back on for the start, damaged; it can still come off in the race. Not the player's
+// (whose entry is at [0x4f9a24]): their repairs are theirs to pay. 1998 ORIGINAL starts them as it did
+constexpr uint32_t START_DAMAGE = 0x0047aca0, RACE_KIND = 0x005f42d0, CHAMPIONSHIP = 3;
+constexpr uint32_t ENTRIES = 0x004f9a28, ENTRY_SIZE = 0x250, ENTRY_COUNT = 0x004f9a20, ENTRY_PLAYER = 0x004f9a24;
+constexpr uint32_t ENTRY_WHEELS = 0x240 + 8, WHEEL_DAMAGED = 1;
+RecompFn g_start_damage;
+std::atomic<bool> g_wheels_back;            // modules_wheels_back's
+
+void start_damage(Ctx* c) {
+    if (g_wheels_back && (RD32(RACE_KIND) & 7) == CHAMPIONSHIP)
+        for (uint32_t i = 0, n = RD8(ENTRY_COUNT); i < n; i++) {
+            const uint32_t entry = ENTRIES + i * ENTRY_SIZE;
+            if (entry == RD32(ENTRY_PLAYER)) continue;
+            for (uint32_t w = entry + ENTRY_WHEELS; w < entry + ENTRY_WHEELS + 4; w++)
+                if (RD8(w) > WHEEL_DAMAGED) WR8(w, WHEEL_DAMAGED);
+        }
+    g_start_damage(c);
+}
+
 void planes_zero(Ctx* c) {
     uint32_t out = RD32(c->esp + 8);        // the second argument, above the return address
     g_planes(c);
@@ -890,6 +915,7 @@ bool load_image(const Translated& t, const std::string& rel, Module* m, std::str
         for (const RecompEntry* e = t.table; e->fn; ++e)
             if (e->addr == FRAME_CLOCK) g_frame_clock = e->fn, code_set(FRAME_CLOCK + delta, frame_clock);
             else if (e->addr == CHEATS) code_set(CHEATS + delta, stats_cheat_hook(e->fn));
+            else if (e->addr == START_DAMAGE) g_start_damage = e->fn, code_set(START_DAMAGE + delta, start_damage);
             else if (e->addr == SECTORS_DRAW) g_sectors_draw = e->fn, code_set(SECTORS_DRAW + delta, sectors_drawn);
             else if (e->addr == OBJECT_DRAW) g_object_draw = e->fn, code_set(OBJECT_DRAW + delta, object_drawn);
     if (t.rb == &g_recomp_renderd3d5_rb && !std::getenv("SPB_ORIG_PLANES"))
@@ -1015,6 +1041,7 @@ void modules_polygon_states(unsigned key, unsigned flags, float aref, uint64_t t
     g_like_states[like_key(g_polygon.flags, alpha, blended)] = st;
 }
 void modules_sync_monitor(int every, double refresh) { g_sync_period = refresh; g_sync_every = every; }
+void modules_wheels_back(bool on) { g_wheels_back = on; }
 float modules_view_wide() { g_hud_across = 0; return g_view_wide.exchange(0.0f); }
 void modules_hud_place() { hud_place(); }
 void modules_hud_forget() { hud_forget(); }

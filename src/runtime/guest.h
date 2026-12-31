@@ -141,6 +141,8 @@ void modules_thread(Ctx* c, uint32_t reason);               // DLL_THREAD_ATTACH
 // SYNC TO MONITOR: each game frame a whole number of the monitor's refreshes (of refresh seconds),
 // at least every (0: the game's own clock)
 void modules_sync_monitor(int every, double refresh);
+// The championship's opponents start each race with all their wheels (not in 1998 ORIGINAL)
+void modules_wheels_back(bool on);
 // A view drawn since the last call was the game's 16:9, letterboxed in its 4:3 frame: the shape it
 // was given (16:9, or wider with modules_view_shape); 0 if none (and forgets it)
 float modules_view_wide();
