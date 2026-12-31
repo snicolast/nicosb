@@ -673,6 +673,98 @@ void frame_clock(Ctx* c) {
     stats_frame();
 }
 
+// The damage each car starts a race with (0x47aca0, once its cars are made). In a championship (the
+// low 3 bits of 0x5f42d0: 3) that is what it ended the race before with, less what was repaired: 12
+// bytes of its entry (0x4f9a28, 0x250 each; from its 0x240), 8 parts of the body and the 4 wheels, a
+// wheel's 0 whole, 1 damaged and 2 come off, which is not drawn. An opponent repairs what its money
+// pays (0x468800), so one that had lost its wheels and was short of it started the next race without
+// them, which looks like a mistake of ours (Sergi, 2026-12-31). In the enhanced edition a wheel that
+// came off is back on for the start, damaged; it can still come off in the race. Not the player's
+// (whose entry is at [0x4f9a24]): their repairs are theirs to pay. 1998 ORIGINAL starts them as it did
+constexpr uint32_t START_DAMAGE = 0x0047aca0, RACE_KIND = 0x005f42d0, CHAMPIONSHIP = 3;
+constexpr uint32_t ENTRIES = 0x004f9a28, ENTRY_SIZE = 0x250, ENTRY_COUNT = 0x004f9a20, ENTRY_PLAYER = 0x004f9a24;
+constexpr uint32_t ENTRY_WHEELS = 0x240 + 8, WHEEL_DAMAGED = 1;
+RecompFn g_start_damage;
+std::atomic<bool> g_wheels_back;            // modules_wheels_back's
+
+void start_damage(Ctx* c) {
+    if (g_wheels_back && (RD32(RACE_KIND) & 7) == CHAMPIONSHIP)
+        for (uint32_t i = 0, n = RD8(ENTRY_COUNT); i < n; i++) {
+            const uint32_t entry = ENTRIES + i * ENTRY_SIZE;
+            if (entry == RD32(ENTRY_PLAYER)) continue;
+            for (uint32_t w = entry + ENTRY_WHEELS; w < entry + ENTRY_WHEELS + 4; w++)
+                if (RD8(w) > WHEEL_DAMAGED) WR8(w, WHEEL_DAMAGED);
+        }
+    g_start_damage(c);
+}
+
+// How high the cars are drawn (0x4752b0 draws them all: bodies, wheels, reflections). The game drives
+// every car on wheels of 0.35 m (from its Data.Bin), but all but one's models are 0.31 or 0.32, and it
+// leans the body as it brakes and turns (0x42af10) with the wheels as part of it, so the tyres are drawn
+// over the road: 6 cm standing still, 1 to 10 in a race (F9 frames, 2027-01-01, 1998 ORIGINAL too; Sergi
+// saw it on the opponents). In the enhanced edition, only while they are drawn, a car goes down by what
+// its wheels lack, and each wheel up or down to where the driving has it. 1998 ORIGINAL: as it was
+constexpr uint32_t DRAW_CARS = 0x004752b0, CARS = 0x00638448, CAR_NEXT = 0x168, CAR_COUNT = 0x004f9a20;
+constexpr uint32_t CAR_DROVE = 0x9ac, CAR_AXES = 0x9b8;             // where the driving has it, and turned how
+constexpr uint32_t CAR_DRAWN = 0xb94, CAR_DRAWN_AXES = 0xb4c;       // and where it is drawn (the lean in)
+constexpr uint32_t WHEEL_DROVE = 0x364, WHEEL_RADIUS = 0x370, WHEEL_NEXT = 0x128;   // in the driving's axes
+constexpr uint32_t WHEEL_DRAWN = 0xbd0, WHEEL_DRAWN_NEXT = 0x30;    // from CAR_DRAWN, in the axes drawn
+constexpr uint32_t CAR_PARTS = 0xb34, PARTS_WHEELS = 0x150, PART_SIZE = 0x18;       // each part's model now
+RecompFn g_draw_cars;
+std::atomic<bool> g_cars_on_road;           // modules_cars_on_road's
+
+float fixed(uint32_t a) { return (int32_t)RD32(a) / 65536.0f; }
+// From a wheel's axle to the middle of its flats (a tyre is a prism of some 10 sides), 0 without a model
+float tyre_radius(uint32_t car, int wheel) {
+    const int part = (int16_t)RD16(RD32(car + CAR_PARTS) + PARTS_WHEELS + wheel * PART_SIZE);
+    if (part < 0) return 0;
+    const uint32_t model = RD32(RD32(RD32(car) + 0xc) + 4 * part), corners = RD32(model + 0x34);
+    const int n = (int16_t)RD16(model + 0x24);
+    float radius = 1e9f;
+    for (int k = 0; k < 32; k++) {          // (the axle is y)
+        const float c = std::cos(k * 0.19634954f), s = std::sin(k * 0.19634954f);
+        float reach = 0;
+        for (int i = 0; i < n; i++) reach = std::max(reach, c * fixed(corners + 12 * i) + s * fixed(corners + 12 * i + 8));
+        radius = std::min(radius, reach);
+    }
+    return radius;
+}
+
+void cars_drawn(Ctx* c) {
+    if (!g_cars_on_road) return g_draw_cars(c);
+    struct Was { uint32_t at, value; };
+    std::vector<Was> was;
+    auto move = [&](uint32_t at, float by) {
+        was.push_back({at, RD32(at)});
+        WR32(at, RD32(at) + (uint32_t)(int32_t)std::lround(by * 65536.0f));
+    };
+    for (uint32_t i = 0, n = RD8(CAR_COUNT); i < n; i++) {
+        const uint32_t car = RD32(CARS + i * CAR_NEXT);
+        if (!car || !RD32(car) || !RD32(car + CAR_PARTS)) continue;
+        float up[3], drove[9], drawn[9], lack = 0;
+        int wheels = 0;
+        for (int k = 0; k < 9; k++) drove[k] = fixed(car + CAR_AXES + 4 * k), drawn[k] = fixed(car + CAR_DRAWN_AXES + 4 * k);
+        for (int j = 0; j < 3; j++) up[j] = drove[6 + j];
+        const float along = up[0] * drawn[2] + up[1] * drawn[5] + up[2] * drawn[8];
+        if (along < 0.5f) continue;
+        for (int w = 0; w < 4; w++) {
+            const uint32_t at = car + WHEEL_DROVE + w * WHEEL_NEXT, to = car + WHEEL_DRAWN + w * WHEEL_DRAWN_NEXT;
+            const float radius = tyre_radius(car, w);
+            if (radius > 0) lack += fixed(car + WHEEL_RADIUS + w * WHEEL_NEXT) - radius, wheels++;
+            float over = 0;                 // how far over its place in the driving the wheel is drawn
+            for (int j = 0; j < 3; j++) {
+                const float there = fixed(car + CAR_DROVE + 4 * j) + drove[j] * fixed(at) + drove[3 + j] * fixed(at + 4) + drove[6 + j] * fixed(at + 8);
+                const float here = fixed(car + CAR_DRAWN + 4 * j) + drawn[3 * j] * fixed(to) + drawn[3 * j + 1] * fixed(to + 4) + drawn[3 * j + 2] * fixed(to + 8);
+                over += up[j] * (here - there);
+            }
+            if (std::fabs(over) < 0.2f) move(to + 8, -over / along);
+        }
+        if (wheels) for (int j = 0; j < 3; j++) move(car + CAR_DRAWN + 4 * j, -up[j] * lack / wheels);
+    }
+    g_draw_cars(c);
+    for (const Was& w : was) WR32(w.at, w.value);
+}
+
 void planes_zero(Ctx* c) {
     uint32_t out = RD32(c->esp + 8);        // the second argument, above the return address
     g_planes(c);
@@ -890,6 +982,8 @@ bool load_image(const Translated& t, const std::string& rel, Module* m, std::str
         for (const RecompEntry* e = t.table; e->fn; ++e)
             if (e->addr == FRAME_CLOCK) g_frame_clock = e->fn, code_set(FRAME_CLOCK + delta, frame_clock);
             else if (e->addr == CHEATS) code_set(CHEATS + delta, stats_cheat_hook(e->fn));
+            else if (e->addr == START_DAMAGE) g_start_damage = e->fn, code_set(START_DAMAGE + delta, start_damage);
+            else if (e->addr == DRAW_CARS) g_draw_cars = e->fn, code_set(DRAW_CARS + delta, cars_drawn);
             else if (e->addr == SECTORS_DRAW) g_sectors_draw = e->fn, code_set(SECTORS_DRAW + delta, sectors_drawn);
             else if (e->addr == OBJECT_DRAW) g_object_draw = e->fn, code_set(OBJECT_DRAW + delta, object_drawn);
     if (t.rb == &g_recomp_renderd3d5_rb && !std::getenv("SPB_ORIG_PLANES"))
@@ -1015,6 +1109,8 @@ void modules_polygon_states(unsigned key, unsigned flags, float aref, uint64_t t
     g_like_states[like_key(g_polygon.flags, alpha, blended)] = st;
 }
 void modules_sync_monitor(int every, double refresh) { g_sync_period = refresh; g_sync_every = every; }
+void modules_wheels_back(bool on) { g_wheels_back = on; }
+void modules_cars_on_road(bool on) { g_cars_on_road = on; }
 float modules_view_wide() { g_hud_across = 0; return g_view_wide.exchange(0.0f); }
 void modules_hud_place() { hud_place(); }
 void modules_hud_forget() { hud_forget(); }

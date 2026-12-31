@@ -390,6 +390,8 @@ void picture_settings() {
     d3d_shape(g_ui.original ? 16.0f / 9.0f : FrontendSettings::aspect_ratio(s.aspect), s.hud_43, !g_ui.original,
               g_ui.original ? 1.0f : FrontendSettings::HUD_SIZES[std::clamp(s.hud_size, 0, 3)]);
     texture_pack_hud(!g_ui.original && s.hd_hud);
+    modules_wheels_back(!g_ui.original);            // (1998 ORIGINAL: those an opponent lost and could not pay stay lost)
+    modules_cars_on_road(!g_ui.original);           // (1998 ORIGINAL: a few centimetres over it)
     d3d_cursor_on_top(!g_ui.original);              // (1998 ORIGINAL: behind the selection screens' car and track)
     // SUN and SUN SHADOWS: how much of the light the shade takes, and where the sun is (degrees round
     // from the world's x and up from the ground), and how much of the light the shade took the open sky
