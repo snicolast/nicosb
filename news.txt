@@ -11,6 +11,12 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[13] 2027-01-01
+- Fixed opponents that started a championship race without wheels, after losing them in the race before. They now start with damaged wheels instead.
+- Cars no longer float a few centimetres above the road: their tyres now touch it.
+- These two fixes are in the enhanced edition; 1998 ORIGINAL stays as it was.
+- Fixed a strip of another panel that showed over LAST / BEST in a championship, with the HD HUD.
+
 [12] 2026-12-30
 - Fixed the far scenery that went missing and left smears in the background, as in Nevada, when the graphics options of the original game were set to draw less far. The enhanced edition now always draws as far as the game can.
 
