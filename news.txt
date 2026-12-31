@@ -11,9 +11,6 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
-[13] 2027-01-01
-- Fixed the strip of another panel that showed over LAST / BEST at the top left of the screen in a championship, with HD HUD on.
-
 [12] 2026-12-30
 - Fixed the far scenery that went missing and left smears in the background, as in Nevada, when the graphics options of the original game were set to draw less far. The enhanced edition now always draws as far as the game can.
 
