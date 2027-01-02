@@ -8,6 +8,10 @@
 //              at 60 steps a second (a step is the game's frame: +dt, FfbCar)
 //   +0x3fc x3  its axis ahead; +0x408 x3 its axis to the left (its z part: the roll)
 //   +0x474 the speed, m/s (below 0 in reverse)
+// The car's other object (0x638448), its wheels at +0x364, 0x128 each, in the order front right, rear
+// right, front left, rear left (the front ones are those the opponents steer, +0x10):
+//   +0 x3  where the wheel is in the body, m (ahead, left, up); up 0.10 hanging, 0.26 at the stop
+//   +0x48  how quick it goes up in the body, m/s
 // No velocity was found in the object, so the car's movement is its position's change over a
 // step, which is smooth (the slip angle moves less than 0.1 degree a step in a race but at
 // a hit). Every angle below is taken + to the right, as the steering's: the heading is minus
@@ -77,6 +81,25 @@ float rough(FfbGround g) {
     }
 }
 
+// How much each kind of loose ground buzzes in the wheel (ROAD FEEL 50 %): none on a road. Sand and a
+// road were told apart by 0.05 of the force at ROAD FEEL 100 %, in nudges: they felt the same (a test
+// drive, 2027-01-02)
+float loose_buzz(FfbGround g) {
+    switch (g) {
+    case FfbGround::ROUGH: return 0.08f;
+    case FfbGround::DIRT: return 0.09f;
+    case FfbGround::GRAVEL: return 0.17f;
+    case FfbGround::GRASS: return 0.13f;
+    case FfbGround::SOFT: return 0.16f;
+    case FfbGround::SNOW: return 0.04f;
+    default: return 0.0f;
+    }
+}
+// Ground that holds a wheel back
+bool drags(FfbGround g) {
+    return g == FfbGround::DIRT || g == FfbGround::GRAVEL || g == FfbGround::GRASS || g == FfbGround::SOFT;
+}
+
 const bool g_log = std::getenv("SPB_FFB_LOG") != nullptr;
 
 std::mutex g_lock;
@@ -102,7 +125,7 @@ FfbOut FfbModel::step(const FfbCar& car, const FfbEvents& ev, const FfbTuning& t
     }
     // Shakes change side with this, 60 times a second (every step, when those are fewer)
     beat_ += n;
-    if (beat_ > 0.99f) beats_++, beat_ = std::max(0.0f, beat_ - std::floor(beat_ + 0.01f));
+    if (beat_ > 0.9f) beats_++, beat_ = std::max(0.0f, beat_ - std::floor(beat_ + 0.1f));
     const float speed = std::fabs(car.speed);
     const float path = moved > 0.005f ? -float(std::atan2(dy, dx)) : path_;
     // The yaw over the step's distance and the path's curvature (1/m), smoothed as SR2's rates
@@ -115,10 +138,11 @@ FfbOut FfbModel::step(const FfbCar& car, const FfbEvents& ev, const FfbTuning& t
     const float turn = turn_, bend = bend_;
     x_ = car.x, y_ = car.y, heading_ = heading, path_ = path;
     // The jolts, up and in the roll, are the change of its rates over a 60th of a second, or a step
-    // when that is longer: in shorter ones each would be weaker and gone sooner
+    // when that is longer: in shorter ones each would be weaker and gone sooner. (0.9: the
+    // game's clock counts whole ms, and a step of 16 is a 60th too)
     since_look_ += dt, bumped_ = std::max(bumped_, ev.bump);
     float jolt_roll = 0;
-    if (since_look_ > 0.99f / 60.0f) {
+    if (since_look_ > 0.9f / 60.0f) {
         const float vz = (car.z - z_) / since_look_, roll_rate = (roll - roll_) / since_look_;
         const float jolt_v = looked_ ? (vz - vz_) / std::max(1.0f, since_look_ * 60.0f) : 0.0f;
         if (looked_) jolt_roll = roll_rate - roll_rate_;
@@ -194,12 +218,44 @@ FfbOut FfbModel::step(const FfbCar& car, const FfbEvents& ev, const FfbTuning& t
     parts.surface = (0.12f * (1.0f + 0.3f * snow_part) * wander_ + 0.07f * (1.0f - 0.8f * snow_part) * vib) * texture * pace * road * load_;
     force += parts.surface;
 
+    // Loose ground: a buzz of 20 to 32 a second with the speed, as strong as what the front wheels are
+    // on, a little uneven; and with one of them on it, a pull to its side
+    const float buzz_to = 0.5f * (loose_buzz(car.ground[0]) + loose_buzz(car.ground[1])) * road * std::min(1.0f, speed / 12.0f);
+    buzz_ += share(0.3f, n) * (buzz_to - buzz_);
+    const float edge_to = 0.07f * float(int(drags(car.ground[1])) - int(drags(car.ground[0]))) * road * pace;
+    edge_ += share(0.2f, n) * (edge_to - edge_);
+    parts.edge = edge_ * load_;
+    force += parts.edge;
+
     // Bumps: the roll's jolts kick the wheel to their side, the vertical ones (and the game's
     // own bumps) shake it
     bump_ = fade(0.6f, n) * bump_ + std::clamp(-jolt_roll / 0.6f, -1.0f, 1.0f) * 0.5f;   // (the roll + lifts the left)
     const float alt = beats_ & 1 ? 1.0f : -1.0f, alt2 = (beats_ >> 1) & 1 ? 1.0f : -1.0f;
     parts.bump = (0.22f * bump_ + 0.12f * vertical_ * alt) * std::min(1.0f, 0.3f + speed / 15.0f) * road * load_;
     force += parts.bump;
+
+    // A kerb, a stone, the road's edge: a front wheel knocked up in the body (under 1 m/s nine steps
+    // in ten, 3 to 7 at such a hit) kicks the steering to its side, one way and long enough for a
+    // wheel to follow (0.06 s, then let go; the shake above changes side every 60th of a second,
+    // and was not felt). Both within 0.05 s: the harder one's side. Once in 0.12 s for each wheel
+    kerb_gone_ += dt;
+    for (int w = 0; w < 2; w++) {
+        count_down(kerb_cool_[w], dt);
+        const float up = car.susp[w];
+        if (up < 1.2f || kerb_cool_[w] > 0 || in_air == 4) continue;
+        kerb_cool_[w] = 0.12f;
+        const float hard = std::min(1.0f, 0.4f + 0.6f * (up - 1.2f) / 3.0f);
+        if (kerb_gone_ < 0.05f && hard <= std::fabs(kerb_hit_)) continue;
+        kerb_hit_ = w ? hard : -hard, kerb_left_ = 0.06f, kerb_gone_ = 0;
+    }
+    if (kerb_left_ > 0) {
+        kerb_ = kerb_hit_;
+        force -= 0.7f * parts.bump, parts.bump *= 0.3f;   // (the shake would blur it)
+        count_down(kerb_left_, dt);
+    } else
+        kerb_ = std::fabs(kerb_) > 0.02f ? kerb_ * fade(0.6f, n) : 0.0f;
+    parts.kerb = 0.22f * kerb_ * std::min(1.0f, 0.3f + speed / 15.0f) * road;
+    force += parts.kerb;
 
     // A gear change: a short knock in the wheel
     if (ev.gear) gear_ = 1.0f;
@@ -282,13 +338,25 @@ FfbOut FfbModel::step(const FfbCar& car, const FfbEvents& ev, const FfbTuning& t
 
     out.force = std::clamp(force, -1.0f, 1.0f);
     out.load = load_;
+    // (half of the buzz during a kerb's kick or a hit's pull: they are to be felt through it)
+    const bool kicked = kerb_left_ > 0 || impact_hold_ > 0;
+    out.buzz = std::min(0.45f, buzz_ * load_ * (0.85f + 0.3f * std::fabs(wander_)) * (kicked ? 0.5f : 1.0f));
+    out.buzz_hz = 20.0f + 12.0f * std::min(1.0f, speed / 40.0f);
     out.shake = std::clamp(std::max({hit, rattle_, scrape_, thump_, texture * pace * t.road, 0.5f * nitro}), 0.0f, 1.0f);
     if (g_log)
         std::printf("[ffb model] %5.2f ms %.3f m v %5.1f beta %+.3f yaw %+.4f latg %+.2f alpha %+.3f | sat %+.2f corner %+.2f centre %+.2f "
-                    "surface %+.2f bump %+.2f gear %+.2f nitro %+.2f impact %+.2f -> %+.2f load %.2f\n",
+                    "surface %+.2f edge %+.2f buzz %.2f bump %+.2f kerb %+.2f gear %+.2f nitro %+.2f impact %+.2f -> %+.2f load %.2f\n",
                     dt * 1000, moved, speed, parts.beta, parts.yaw, parts.lat_g, parts.alpha, parts.sat, parts.corner, parts.centre,
-                    parts.surface, parts.bump, parts.gear, parts.nitro, parts.impact, out.force, out.load);
+                    parts.surface, parts.edge, out.buzz, parts.bump, parts.kerb, parts.gear, parts.nitro, parts.impact, out.force, out.load);
     return out;
+}
+
+float FfbBuzz::add(const FfbOut& out, double at) {
+    const float dt = at_ < 0 ? 0.0f : std::clamp(float(at - at_), 0.0f, 0.1f);
+    at_ = at;
+    phase_ += out.buzz_hz * dt, phase_ -= std::floor(phase_);
+    const float room = 1.0f - out.buzz;     // (kept for it, or a hard bend would hide it)
+    return std::clamp(out.force, -room, room) + out.buzz * std::sin(2 * PI * phase_);
 }
 
 void ffb_model_publish(const FfbOut& out) {

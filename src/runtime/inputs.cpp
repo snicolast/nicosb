@@ -103,6 +103,7 @@ void run(std::string save) {
     Presses presses;
     bool view_was = false;
     double next_rumble = 0;
+    FfbBuzz buzz;                       // ENHANCED's loose ground
     int gear = -1;                      // (the wheel gives it when the stick moves)
     while (!g_stop) {
         pump_messages();
@@ -115,7 +116,7 @@ void run(std::string save) {
         // wheel (one that only rumbles keeps half of the game's own shake, as SR2); the game's
         // effects still go to the pads (pad_rumble.cpp, from forces_at)
         if (FfbOut m; wheel_ffb_enhanced() && ffb_model_latest(m)) {
-            f.force = -m.force, f.shake = std::fmax(0.5f * f.shake, m.shake), f.spring = 0;     // (wheel_set_force's + is to the left)
+            f.force = -buzz.add(m, now_s()), f.shake = std::fmax(0.5f * f.shake, m.shake), f.spring = 0;     // (wheel_set_force's + is to the left)
             wheel_set_damper_load(m.load);
         } else
             wheel_set_damper_load(1.0f);

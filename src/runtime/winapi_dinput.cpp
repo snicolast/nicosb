@@ -316,6 +316,10 @@ void step_model(uint32_t b, bool driven) {
     c.ahead_x = (float)f(0x3fc), c.ahead_y = (float)f(0x400), c.ahead_z = (float)f(0x404);
     c.left_z = (float)f(0x410);
     c.speed = (float)f(0x474);
+    // The front wheels in the body, left and right (ffb_model.cpp)
+    constexpr uint32_t WHEELS = 0x364, FRONT[2] = {2, 0}, WHEEL_SIZE = 0x128, UP = 0x48;
+    if (const uint32_t body = RD32(0x00638448 + 0x168 * ((RD32(0x004f9a24) - 0x004f9a28) / 0x250)))
+        for (int i = 0; i < 2; i++) c.susp[i] = (int32_t)RD32(body + WHEELS + FRONT[i] * WHEEL_SIZE + UP) / 65536.0f;
     c.lock = f(0x0c) > 0.05 ? (float)f(0x0c) : 0.349f;
     const WheelLive& w = wheel_live();
     c.steer = w.steer, c.gas = w.gas, c.brake = w.brake;
