@@ -698,6 +698,39 @@ void start_damage(Ctx* c) {
     g_start_damage(c);
 }
 
+// GAME OVER (0x466710 puts the player out, 0x5f46cc): a race that was finished goes on to its results
+// by itself after 15 s (0x481870), but this one waits for ever. Only Esc opens the race's menu
+// (0x471090, every frame of a race: CONTINUE, RESTART, END RACE) and nothing on the screen says so
+// (antonioneves69, pull request #36). In the enhanced edition that menu opens by itself, once, after
+// GAME_OVER_WAIT of the game's time, or at once with the key that chooses in it (Enter, and a pad's A,
+// sent as Enter). Left with CONTINUE it does not come back by itself, but it does with the key. The
+// game opens it as with Esc when 0x606f34 is not 0, and clears it; we found nothing in the exe that
+// sets it. Not in a network race, where the others are still driving. 1998 ORIGINAL waits as it did
+constexpr uint32_t RACE_KEYS = 0x00471090, PLAYER_OUT = 0x005f46cc, RACE_NET = 0x005f42d4, NET = 8;
+constexpr uint32_t RACE_MENU = 0x00606f20, RACE_RUNS = 0x00606f1c, RACE_MENU_ASKED = 0x00606f34;
+constexpr uint32_t KEY_HANDLED = 0x006033f0;                            // 1 until every key is let go
+constexpr uint32_t KEY_CHOOSE = 0x006033fd, KEY_CHOOSE_ON = 0x0060340f, KEYS = 0x0066c998;
+constexpr uint32_t GAME_OVER_WAIT = 4 * 65536;
+RecompFn g_race_keys;
+std::atomic<bool> g_game_over_menu;         // modules_game_over_menu's
+
+void race_keys(Ctx* c) {
+    static uint32_t waited;                 // since GAME OVER, in FRAME_DT's 1/65536 s
+    static bool seen, let_go;               // the menu since then; the key up since then (it may have been held)
+    if (!RD32(PLAYER_OUT)) waited = 0, seen = let_go = false;
+    else if (g_game_over_menu && !(RD32(RACE_NET) & NET) && !RD32(RACE_MENU) && RD32(RACE_RUNS)) {
+        const bool down = RD8(KEY_CHOOSE_ON) && RD8(KEYS + RD8(KEY_CHOOSE)) == 1;
+        if (!down) let_go = true;
+        if (!seen) waited += RD32(FRAME_DT);
+        if ((down && let_go && !RD32(KEY_HANDLED)) || (!seen && waited >= GAME_OVER_WAIT)) {
+            WR32(RACE_MENU_ASKED, 1);
+            WR32(KEY_HANDLED, 1);           // (or a key already down would choose or move in the menu)
+        }
+    }
+    g_race_keys(c);
+    if (RD32(PLAYER_OUT) && RD32(RACE_MENU)) seen = true;
+}
+
 // How high the cars are drawn (0x4752b0 draws them all: bodies, wheels, reflections). The game drives
 // every car on wheels of 0.35 m (from its Data.Bin), but all but one's models are 0.31 or 0.32, and it
 // leans the body as it brakes and turns (0x42af10) with the wheels as part of it, so the tyres are drawn
@@ -983,6 +1016,7 @@ bool load_image(const Translated& t, const std::string& rel, Module* m, std::str
             if (e->addr == FRAME_CLOCK) g_frame_clock = e->fn, code_set(FRAME_CLOCK + delta, frame_clock);
             else if (e->addr == CHEATS) code_set(CHEATS + delta, stats_cheat_hook(e->fn));
             else if (e->addr == START_DAMAGE) g_start_damage = e->fn, code_set(START_DAMAGE + delta, start_damage);
+            else if (e->addr == RACE_KEYS) g_race_keys = e->fn, code_set(RACE_KEYS + delta, race_keys);
             else if (e->addr == DRAW_CARS) g_draw_cars = e->fn, code_set(DRAW_CARS + delta, cars_drawn);
             else if (e->addr == SECTORS_DRAW) g_sectors_draw = e->fn, code_set(SECTORS_DRAW + delta, sectors_drawn);
             else if (e->addr == OBJECT_DRAW) g_object_draw = e->fn, code_set(OBJECT_DRAW + delta, object_drawn);
@@ -1111,6 +1145,7 @@ void modules_polygon_states(unsigned key, unsigned flags, float aref, uint64_t t
 void modules_sync_monitor(int every, double refresh) { g_sync_period = refresh; g_sync_every = every; }
 void modules_wheels_back(bool on) { g_wheels_back = on; }
 void modules_cars_on_road(bool on) { g_cars_on_road = on; }
+void modules_game_over_menu(bool on) { g_game_over_menu = on; }
 float modules_view_wide() { g_hud_across = 0; return g_view_wide.exchange(0.0f); }
 void modules_hud_place() { hud_place(); }
 void modules_hud_forget() { hud_forget(); }
