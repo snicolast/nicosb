@@ -392,6 +392,7 @@ void picture_settings() {
     texture_pack_hud(!g_ui.original && s.hd_hud);
     modules_wheels_back(!g_ui.original);            // (1998 ORIGINAL: those an opponent lost and could not pay stay lost)
     modules_cars_on_road(!g_ui.original);           // (1998 ORIGINAL: a few centimetres over it)
+    modules_game_over_menu(!g_ui.original);         // (1998 ORIGINAL: waits for Esc, and does not say so)
     d3d_cursor_on_top(!g_ui.original);              // (1998 ORIGINAL: behind the selection screens' car and track)
     // SUN and SUN SHADOWS: how much of the light the shade takes, and where the sun is (degrees round
     // from the world's x and up from the ground), and how much of the light the shade took the open sky

@@ -145,6 +145,8 @@ void modules_sync_monitor(int every, double refresh);
 void modules_wheels_back(bool on);
 // The cars are drawn with their tyres on the road (not in 1998 ORIGINAL, where they are a little over it)
 void modules_cars_on_road(bool on);
+// After GAME OVER the race's menu opens by itself (not in 1998 ORIGINAL, which waits for Esc)
+void modules_game_over_menu(bool on);
 // A view drawn since the last call was the game's 16:9, letterboxed in its 4:3 frame: the shape it
 // was given (16:9, or wider with modules_view_shape); 0 if none (and forgets it)
 float modules_view_wide();
