@@ -11,6 +11,10 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[14] 2027-01-02
+- After GAME OVER, the race menu now opens by itself after a few seconds, or at once with Enter or the A button, so you can restart or leave the race. Before, the game waited there for ever and didn't tell you to open it.
+- This is in the enhanced edition; 1998 ORIGINAL still waits, as it always did.
+
 [13] 2027-01-01
 - Fixed opponents that started a championship race without wheels, after losing them in the race before. They now start with damaged wheels instead.
 - Cars no longer float a few centimetres above the road: their tyres now touch it.
