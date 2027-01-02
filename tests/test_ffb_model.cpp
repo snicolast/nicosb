@@ -151,6 +151,70 @@ int main() {
         std::printf("%d a second: kerb %.4f\n", hz, sum);
         CHECK(sum > 0.002 && sum < 0.012);
     }
+    {   // The game's clock counts whole milliseconds, 16, 17, 17 at 60 a second: a small kerb is as
+        // strong on whichever of those steps it comes
+        float least = 1, most = 0;
+        for (int first = 0; first < 6; first++) {
+            const float MS[] = {0.016f, 0.017f, 0.017f};
+            Drive d;
+            d.speed = 20;
+            float peak = 0;
+            for (int i = 0; i < 60; i++) {
+                d.c.dt = MS[i % 3];
+                if (i == 30 + first) d.c.z += 0.005f;
+                d.step();
+                if (i >= 30) peak = std::max(peak, std::fabs(d.m.parts.bump));
+            }
+            std::printf("whole ms, kerb on step %d: %.4f\n", first, peak);
+            least = std::min(least, peak), most = std::max(most, peak);
+        }
+        CHECK(least > 0.001f && most < 1.3f * least);
+    }
+    for (int hz : RATES) {   // A front wheel knocked up: one kick to its side, as long at any rate
+        Drive r(hz), l(hz), road(hz);
+        r.run(20, 0, 0, 0, 0.5f), l.run(20, 0, 0, 0, 0.5f), road.run(20, 0, 0, 0, 0.5f);
+        r.c.susp[1] = l.c.susp[0] = 4, road.c.susp[0] = 0.9f;
+        r.step(), l.step(), road.step();
+        CHECK(r.m.parts.kerb > 0.15f && std::fabs(r.m.parts.kerb + l.m.parts.kerb) < 0.001f && road.m.parts.kerb == 0);
+        r.c.susp[1] = 0;
+        float s = r.c.dt, back = 0;
+        for (int i = 0; i < hz; i++) {
+            r.step();
+            if (r.m.parts.kerb > 0.1f) s += r.c.dt;
+            back = std::min(back, r.m.parts.kerb);
+        }
+        std::printf("%d a second: a kerb's kick %.3f s\n", hz, s);
+        CHECK(s > 0.05f && s < 0.11f && back == 0 && r.m.parts.kerb == 0);
+    }
+    for (int hz : RATES) {   // Sand against a road: a buzz on it only, as strong at any rate, none in the air
+        Drive d(hz);
+        d.run(20, 0, 0, 0, 1);
+        CHECK(d.out.buzz == 0 && d.m.parts.edge == 0);
+        d.ground(FfbGround::SOFT, 0.5f);
+        d.run(20, 0, 0, 0, 1);
+        std::printf("%d a second: sand's buzz %.3f at %.0f Hz\n", hz, d.out.buzz, d.out.buzz_hz);
+        CHECK(d.out.buzz > 0.12f && d.out.buzz < 0.2f && std::fabs(d.m.parts.edge) < 0.001f);
+        d.c.ground[1] = d.c.ground[3] = FfbGround::ROAD;    // (the left wheels on it: pulled left)
+        d.run(20, 0, 0, 0, 1);
+        CHECK(d.m.parts.edge < -0.05f && d.out.buzz > 0.05f && d.out.buzz < 0.1f);
+        d.ground(FfbGround::AIR, 0);
+        d.run(20, 0, 0, 0, 1);
+        CHECK(d.out.buzz < 0.001f);
+    }
+    {   // The buzz as the wheel gets it, every 4 ms: both ways about the force, and room kept for it
+        FfbBuzz b;
+        FfbOut o;
+        o.force = 1, o.buzz = 0.2f, o.buzz_hz = 25;
+        float low = 2, high = -2, last = 0;
+        int rises = 0;
+        for (int i = 0; i < 1000; i++) {
+            const float f = b.add(o, i * 0.004) - 0.8f;
+            rises += last <= 0 && f > 0, last = f;
+            low = std::min(low, f), high = std::max(high, f);
+        }
+        std::printf("buzz %.2f to %.2f, %d in 4 s\n", low, high, rises);
+        CHECK(low < -0.18f && high > 0.18f && high < 0.201f && rises >= 99 && rises <= 101);
+    }
     {   // A scrape along the wall on the right: to the left until its end; one that ends as
         // another begins goes on
         Drive d;

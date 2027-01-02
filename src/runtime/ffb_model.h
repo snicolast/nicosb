@@ -28,8 +28,10 @@ struct FfbCar {
     float steer = 0;                // the wheel as the game reads it, -1 (left) .. 1 (right)
     float lock = 0.349f;            // the front wheels' angle at full lock, rad (+0x0c)
     float gas = 0, brake = 0;       // 0..1
-    FfbGround ground[4] = {};       // each wheel's (the force block's order)
+    FfbGround ground[4] = {};       // each wheel's (the force block's order: front left, front right,
+                                    // rear left, rear right)
     float grip[4] = {1, 1, 1, 1};   // their grip, from the track's Terrain.Bin (1 a road's)
+    float susp[2] = {};             // how quick the front wheels go up in the body, left and right, m/s
 };
 
 // The game's own events this step (the force block, winapi_dinput.cpp): their strengths
@@ -50,6 +52,18 @@ struct FfbOut {
     float force = 0;   // -1..1, + turns the wheel to the right
     float shake = 0;   // 0..1 (wheels without a constant force get it as rumble)
     float load = 1;    // the front wheels' load, 0 in the air: the wheel's damper goes with it
+    float buzz = 0;    // 0..1, loose ground under the front wheels, and how quick, Hz: quicker than the
+    float buzz_hz = 20;   // game's steps can carry, so the controllers' thread makes it (FfbBuzz)
+};
+
+// The force with its buzz, at a time (any clock that goes forward, s), for one reader
+class FfbBuzz {
+public:
+    float add(const FfbOut& out, double at);
+
+private:
+    double at_ = -1;
+    float phase_ = 0;
 };
 
 class FfbModel {
@@ -60,7 +74,7 @@ public:
     // What makes up the force, for SPB_FFB_LOG
     struct Parts {
         float beta = 0, yaw = 0, lat_g = 0, alpha = 0;   // rad, rad a metre, g, rad
-        float sat = 0, corner = 0, centre = 0, surface = 0, bump = 0, impact = 0, gear = 0, nitro = 0;
+        float sat = 0, corner = 0, centre = 0, surface = 0, bump = 0, impact = 0, gear = 0, nitro = 0, kerb = 0, edge = 0;
     } parts;
 
 private:
@@ -75,11 +89,14 @@ private:
     // The jolts, looked at 60 times a second at most
     bool looked_ = false;
     float since_look_ = 0, bumped_ = 0, vertical_ = 0;
+    // A front wheel knocked up (a kerb): its kick, left and right
+    float kerb_ = 0, kerb_hit_ = 0, kerb_left_ = 0, kerb_gone_ = 1, kerb_cool_[2] = {};
     // Impacts: a jolt, a pull held then let go, a rattle, a scrape along a wall, a landing's thump
     float impact_ = 0, impact_target_ = 0, rattle_ = 0, scrape_ = 0, scrape_side_ = 0, thump_ = 0, gear_ = 0;
     float impact_hold_ = 0, cool_ = 0;                        // s left
     float jolt_ = -1, landed_ = -1, air_ = 0, nitro_ = -1;    // s since (-1: none)
     bool scraping_ = false;
+    float buzz_ = 0, edge_ = 0;     // loose ground: the buzz, and the pull to the side that is on it
     float last_hit_ = 0;
 };
 
